@@ -1,0 +1,21 @@
+configuration:
+  latitude:
+    name: Latitud
+    description: Centro de búsqueda (por defecto, Madrid)
+  longitude:
+    name: Longitud
+  interval_minutes:
+    name: Intervalo (minutos)
+    description: Cada cuánto se consulta Wallapop. No bajes de 60 para evitar bloqueos.
+  max_pages:
+    name: Páginas por búsqueda
+    description: Unos 40 anuncios por página
+  max_detail_checks:
+    name: Comprobaciones individuales por ciclo
+    description: Máximo de anuncios desaparecidos o seguidos que se consultan uno a uno
+  notify_service:
+    name: Servicio de notificación
+    description: "Ej. mobile_app_pixel_8. Vacío = notificación persistente en HA"
+  my_user_id:
+    name: Mi ID de usuario de Wallapop
+    description: Opcional; también se detecta al pegar la URL de uno de tus anuncios

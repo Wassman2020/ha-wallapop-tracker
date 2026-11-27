@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wallapop Tracker</title>
+<style>
+:root{--bg:#f6f7f8;--card:#fff;--fg:#1b1f23;--mut:#6a737d;--line:#e3e6e8;--acc:#13c1ac;--warn:#e0912f;--bad:#d9534f;--good:#2e9e5b}
+@media (prefers-color-scheme:dark){:root{--bg:#111416;--card:#1c2023;--fg:#e8eaed;--mut:#9aa1a8;--line:#2c3237}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg)}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line)}
+.top{display:flex;align-items:center;gap:8px;padding:10px 12px}.top h1{font-size:17px;margin:0;flex:1}
+nav{display:flex;overflow-x:auto}nav button{flex:1;border:0;background:none;color:var(--mut);padding:10px 8px;font-size:14px;border-bottom:2px solid transparent;white-space:nowrap}
+nav button.on{color:var(--fg);border-color:var(--acc);font-weight:600}
+main{padding:12px;max-width:900px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.row{display:flex;gap:10px;align-items:center}.grow{flex:1;min-width:0}
+.mut{color:var(--mut);font-size:13px}.big{font-size:22px;font-weight:700}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;margin-top:8px}
+.stat{background:var(--bg);border-radius:8px;padding:8px}.stat b{display:block;font-size:17px}
+.rec{background:color-mix(in srgb,var(--acc) 14%,transparent);border-radius:8px;padding:8px 10px;margin-top:8px}
+button,.btn{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;padding:7px 11px;font-size:14px;cursor:pointer;text-decoration:none;display:inline-block}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}button.sm{padding:4px 8px;font-size:13px}
+.item{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.item img{width:52px;height:52px;object-fit:cover;border-radius:8px;background:var(--bg);flex:none}
+.item .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.price{font-weight:700;white-space:nowrap}
+.tag{font-size:11px;padding:2px 6px;border-radius:10px;background:var(--bg);color:var(--mut);margin-left:4px}
+.tag.reserved{background:#fff1dc;color:#9a5b00}.tag.sold{background:#dff5e8;color:#1d6b3c}.tag.gone{background:#f3e1e1;color:#8a2b2b}.tag.mine{background:#dff6f3;color:#0b7c6e}
+.star{border:0;background:none;font-size:20px;padding:4px;color:var(--mut)}.star.on{color:#f2b01e}
+input,select{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font-size:15px}
+label{display:block;font-size:13px;color:var(--mut);margin:8px 0 3px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+h2{font-size:16px;margin:16px 0 8px}h3{font-size:15px;margin:0}
+.bar{position:relative;height:10px;background:var(--bg);border-radius:5px;margin:10px 0 4px}
+.bar .rng{position:absolute;top:0;bottom:0;background:color-mix(in srgb,var(--acc) 35%,transparent);border-radius:5px}
+.bar .me{position:absolute;top:-4px;width:4px;height:18px;background:var(--fg);border-radius:2px}
+pre{white-space:pre-wrap;word-break:break-all;font-size:11px;background:var(--bg);padding:8px;border-radius:8px;max-height:240px;overflow:auto}
+.empty{text-align:center;color:var(--mut);padding:30px 10px}
+.status{font-size:12px;color:var(--mut);padding:0 12px 8px}
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><h1>🏷️ Wallapop Tracker</h1><button class="sm" id="runBtn" onclick="runNow()">↻ Comprobar ahora</button></div>
+  <div class="status" id="status"></div>
+  <nav id="nav"></nav>
+</header>
+<main id="main"></main>
+<script>
+const TABS=[["searches","Búsquedas"],["mine","Mis anuncios"],["watched","Seguidos"],["events","Actividad"],["settings","Ajustes"]];
+let tab="searches", view=null, SEARCHES=[];
+const $=s=>document.querySelector(s);
+const api=async(p,o={})=>{const r=await fetch("api/"+p,{headers:{"Content-Type":"application/json"},...o,body:o.body?JSON.stringify(o.body):undefined});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j};
+const eur=v=>v==null?"–":(Math.round(v*100)/100).toLocaleString("es-ES")+" €";
+const esc=s=>(s??"").toString().replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ago=ts=>{if(!ts)return"nunca";const m=(Date.now()/1e3-ts)/60;if(m<1)return"ahora";if(m<60)return`hace ${Math.round(m)} min`;if(m<1440)return`hace ${Math.round(m/60)} h`;return`hace ${Math.round(m/1440)} d`};
+const days=(a,b)=>a&&b?Math.max(0,(b-a)/86400).toFixed(1).replace(".0","")+" d":"";
+const ST={active:"",reserved:"reservado",sold:"vendido",gone:"desaparecido"};
+const tag=(st)=>ST[st]?`<span class="tag ${st}">${ST[st]}</span>`:"";
+
+function renderNav(){$("#nav").innerHTML=TABS.map(([k,l])=>`<button class="${k===tab&&!view?"on":""}" onclick="go('${k}')">${l}</button>`).join("")}
+function go(t){tab=t;view=null;render()}
+async function render(){renderNav();const m=$("#main");try{
+  if(view) return await renderSearch(view);
+  ({searches:renderSearches,mine:renderMine,watched:renderWatched,events:renderEvents,settings:renderSettings})[tab]()
+}catch(e){m.innerHTML=`<div class="card">Error: ${esc(e.message)}</div>`}}
+
+async function refreshState(){try{const s=await api("state");
+  $("#status").textContent=s.running?(s.progress||"Comprobando…"):`Última comprobación ${ago(s.last_run)}${s.next_run?` · próxima en ${Math.max(0,Math.round((s.next_run-Date.now()/1e3)/60))} min`:""}`;
+  $("#runBtn").disabled=s.running; return s}catch(e){}}
+async function runNow(){await api("run",{method:"POST"});setTimeout(refreshState,800)}
+
+function statsBlock(st){const a=st.active,g=st.gone;
+  let h=`<div class="stats">
+   <div class="stat"><span class="mut">Activos</span><b>${a.n}</b></div>
+   <div class="stat"><span class="mut">Mediana</span><b>${eur(a.median)}</b></div>
+   <div class="stat"><span class="mut">Rango 25–75%</span><b style="font-size:14px">${eur(a.p25)} – ${eur(a.p75)}</b></div>
+   <div class="stat"><span class="mut">Desaparecidos ${st.window_days}d</span><b>${g.n}</b></div>
+   <div class="stat"><span class="mut">Mediana desap.</span><b>${eur(g.median)}</b></div>
+   <div class="stat"><span class="mut">Días en venta</span><b>${st.days_on_market??"–"}</b></div></div>`;
+  if(st.recommended)h+=`<div class="rec">💡 Precio alineado: <b>${eur(st.recommended.low)} – ${eur(st.recommended.high)}</b><div class="mut">Basado en anuncios ${st.recommended.basis==="desaparecidos"?"que han desaparecido (vendidos o retirados)":"activos (aún hay pocos desaparecidos)"}</div></div>`;
+  return h}
+
+async function renderSearches(){SEARCHES=await api("searches");
+  $("#main").innerHTML=(SEARCHES.length?SEARCHES.map(s=>`<div class="card" onclick="openSearch(${s.id})" style="cursor:pointer">
+   <div class="row"><div class="grow"><h3>${esc(s.name)}${s.active?"":' <span class="tag">pausada</span>'}</h3>
+   <div class="mut">"${esc(s.keywords)}"${s.min_price!=null||s.max_price!=null?` · ${eur(s.min_price)}–${eur(s.max_price)}`:""} · ${ago(s.last_run_at)}</div>
+   ${s.last_error?`<div class="mut" style="color:var(--bad)">⚠ ${esc(s.last_error)}</div>`:""}</div><span class="mut">›</span></div>
+   ${s.last_run_at?statsBlock(s.stats):'<div class="mut" style="margin-top:6px">Aún sin datos: se rellenará en la próxima comprobación.</div>'}</div>`).join(""):'<div class="empty">No hay búsquedas.</div>')
+   +`<button class="pri" onclick="editSearch()">+ Nueva búsqueda</button>`}
+
+function openSearch(id){view=id;render()}
+function listingRow(l,opts={}){return `<div class="item">
+  ${l.image?`<img src="${esc(l.image)}" loading="lazy" referrerpolicy="no-referrer">`:'<img>'}
+  <div class="grow"><div class="t">${l.url?`<a href="${esc(l.url)}" target="_blank" style="color:inherit">${esc(l.title)}</a>`:esc(l.title)}${tag(l.status)}${l.mine?'<span class="tag mine">mío</span>':""}</div>
+  <div class="mut">${esc(l.city||"")} ${opts.gone?`· ${days(l.first_seen,l.status_changed_at)} en venta · ${ago(l.status_changed_at)}`:`· visto desde ${ago(l.first_seen)}`}${l.first_price&&l.price&&l.first_price!==l.price?` · antes ${eur(l.first_price)}`:""}</div></div>
+  <div class="price">${eur(l.price)}</div>
+  ${l.mine?"":`<button class="star ${l.watched?"on":""}" title="Seguir" onclick="toggle(event,'${l.id}','watched',${!l.watched})">★</button>`}
+  ${opts.hide?`<button class="sm" title="${l.hidden?"Volver a contar":"No contar en estadísticas"}" onclick="toggle(event,'${l.id}','hidden',${!l.hidden})">${l.hidden?"↺":"✕"}</button>`:""}
+ </div>`}
+async function toggle(ev,id,flag,val){ev.stopPropagation();await api(`listings/${id}/${flag}`,{method:"POST",body:{value:val}});render()}
+
+async function renderSearch(id){const d=await api("searches/"+id);const s=d.search;
+  const act=d.active.filter(l=>!l.hidden),hid=d.active.filter(l=>l.hidden);
+  $("#main").innerHTML=`<button class="sm" onclick="go('searches')">‹ Volver</button>
+  <div class="card" style="margin-top:8px"><div class="row"><h3 class="grow">${esc(s.name)}</h3><button class="sm" onclick="editSearch(${s.id})">Editar</button></div>
+  ${statsBlock(d.stats)}</div>
+  <h2>Activos ahora (${act.length})</h2><div class="card">${act.map(l=>listingRow(l,{hide:1})).join("")||'<div class="mut">Sin anuncios todavía</div>'}</div>
+  <h2>Desaparecidos últimos ${d.stats.window_days} días (${d.disappeared.length})</h2>
+  <div class="mut" style="margin-bottom:6px">Anuncios que estaban y ya no: vendidos o retirados. Su precio es la mejor pista de lo que el mercado paga.</div>
+  <div class="card">${d.disappeared.map(l=>listingRow(l,{gone:1,hide:1})).join("")||'<div class="mut">Ninguno aún. Necesita unos días de seguimiento.</div>'}</div>
+  ${hid.length?`<h2>Excluidos de estadísticas (${hid.length})</h2><div class="card">${hid.map(l=>listingRow(l,{hide:1})).join("")}</div>`:""}`}
+
+function editSearch(id){const s=SEARCHES.find(x=>x.id===id)||{active:1};
+  $("#main").innerHTML=`<div class="card"><h3>${id?"Editar":"Nueva"} búsqueda</h3>
+  <label>Nombre</label><input id="f_name" value="${esc(s.name)}">
+  <label>Palabras clave (como en Wallapop)</label><input id="f_keywords" value="${esc(s.keywords)}">
+  <div class="grid2"><div><label>Precio mín.</label><input id="f_min_price" type="number" value="${s.min_price??""}"></div>
+  <div><label>Precio máx.</label><input id="f_max_price" type="number" value="${s.max_price??""}"></div></div>
+  <label>Distancia máx. (km, vacío = toda España)</label><input id="f_distance_km" type="number" value="${s.distance_km??""}">
+  <label>El título debe contener (separado por comas)</label><input id="f_include_words" value="${esc(s.include_words)}" placeholder="g5b1">
+  <label>Excluir si el título contiene</label><input id="f_exclude_words" value="${esc(s.exclude_words)}" placeholder="funda, solo caja, roto">
+  <label>Avisarme de anuncios nuevos por debajo de (€)</label><input id="f_alert_below" type="number" value="${s.alert_below??""}">
+  <label>Parámetros extra de la API (avanzado)</label><input id="f_extra_params" value="${esc(s.extra_params)}" placeholder="condition=as_good_as_new">
+  <label><input type="checkbox" id="f_active" ${s.active?"checked":""} style="width:auto"> Activa</label>
+  <div class="row" style="margin-top:12px"><button class="pri" onclick="saveSearch(${id||0})">Guardar</button>
+  <button onclick="${id?`openSearch(${id})`:"go('searches')"}">Cancelar</button><span class="grow"></span>
+  ${id?`<button style="color:var(--bad)" onclick="delSearch(${id})">Borrar</button>`:""}</div></div>`}
+async function saveSearch(id){const f=k=>$("#f_"+k).value;const b={name:f("name"),keywords:f("keywords"),min_price:f("min_price"),max_price:f("max_price"),distance_km:f("distance_km"),include_words:f("include_words"),exclude_words:f("exclude_words"),alert_below:f("alert_below"),extra_params:f("extra_params"),active:$("#f_active").checked};
+  try{if(id){await api("searches/"+id,{method:"PUT",body:b});view=id}else{await api("searches",{method:"POST",body:b});view=null}render()}catch(e){alert(e.message)}}
+async function delSearch(id){if(!confirm("¿Borrar búsqueda?"))return;await api("searches/"+id,{method:"DELETE"});go("searches")}
+
+async function renderMine(){const [rows,st,ss]=await Promise.all([api("mine"),api("state"),api("searches")]);SEARCHES=ss;
+  let h=`<div class="card"><h3>Mis anuncios</h3>${st.my_user_id?`<div class="mut">Usuario: ${esc(st.my_user_id)}</div>`:`<div class="mut">Pega la URL de uno de tus anuncios y se cargarán todos los tuyos.</div>`}
+   <div class="row" style="margin-top:8px"><input id="myurl" placeholder="https://es.wallapop.com/item/..."><button class="pri" onclick="addUrl(true)">Añadir</button></div></div>`;
+  h+=rows.map(l=>{const m=l.market;let pos="";
+    if(m&&m.active.n){const lo=Math.min(m.active.min,l.price??m.active.min),hi=Math.max(m.active.max,l.price??m.active.max),W=v=>((v-lo)/(hi-lo||1)*100).toFixed(1);
+      const verdict=l.percentile==null?"":l.percentile<=25?"🟢 Más barato que la mayoría":l.percentile<=60?"🟡 En la zona media":"🔴 Más caro que la mayoría";
+      pos=`<div class="bar"><div class="rng" style="left:${W(m.active.p25)}%;width:${W(m.active.p75)-W(m.active.p25)}%"></div><div class="me" style="left:${W(l.price)}%"></div></div>
+      <div class="mut">${eur(lo)} · rango habitual ${eur(m.active.p25)}–${eur(m.active.p75)} · ${eur(hi)}</div>
+      <div style="margin-top:6px">${verdict} — el ${l.percentile}% de los ${m.active.n} activos está más barato que el tuyo.</div>
+      ${m.recommended?`<div class="rec">💡 Precio alineado: <b>${eur(m.recommended.low)} – ${eur(m.recommended.high)}</b></div>`:""}`}
+    return `<div class="card">${listingRow(l)}
+     <label>Comparar con la búsqueda</label><select onchange="assign('${l.id}',this.value)"><option value="">— elegir —</option>${SEARCHES.map(s=>`<option value="${s.id}" ${s.id===l.my_search_id?"selected":""}>${esc(s.name)}</option>`).join("")}</select>
+     ${pos}</div>`}).join("")||"";
+  $("#main").innerHTML=h}
+async function assign(id,sid){await api(`listings/${id}/assign`,{method:"POST",body:{search_id:sid?+sid:null}});render()}
+async function addUrl(mine){const el=$(mine?"#myurl":"#wurl");const b=event.target;b.disabled=true;b.textContent="…";
+  try{await api("watch_url",{method:"POST",body:{url:el.value.trim(),mine}});render()}catch(e){alert(e.message);b.disabled=false;b.textContent="Añadir"}}
+
+async function renderWatched(){const rows=await api("watched");
+  $("#main").innerHTML=`<div class="card"><div class="mut">Marca con ★ cualquier anuncio de una búsqueda, o pega aquí su URL. Se comprueban en cada ciclo y te aviso si se reservan, bajan de precio o desaparecen.</div>
+   <div class="row" style="margin-top:8px"><input id="wurl" placeholder="https://es.wallapop.com/item/..."><button class="pri" onclick="addUrl(false)">Seguir</button></div></div>
+   <div class="card">${rows.map(l=>listingRow(l,{gone:["sold","gone"].includes(l.status)})).join("")||'<div class="mut">Nada seguido todavía.</div>'}</div>`}
+
+async function renderEvents(){const ev=await api("events?limit=150");
+  const L={price:"cambio de precio",reserved:"reservado",sold:"vendido",gone:"desaparecido",active:"disponible",reappeared:"reaparece"};
+  $("#main").innerHTML=`<div class="card">${ev.map(e=>`<div class="item">${e.image?`<img src="${esc(e.image)}" loading="lazy" referrerpolicy="no-referrer">`:"<img>"}
+   <div class="grow"><div class="t">${e.url?`<a href="${esc(e.url)}" target="_blank" style="color:inherit">${esc(e.title||e.listing_id)}</a>`:esc(e.title||e.listing_id)}${e.watched?' <span class="tag">★</span>':""}${e.mine?'<span class="tag mine">mío</span>':""}</div>
+   <div class="mut">${L[e.type]||e.type}${e.type==="price"?`: ${eur(+e.old)} → ${eur(+e.new)}`:""} · ${ago(e.ts)}</div></div></div>`).join("")||'<div class="mut">Sin actividad todavía.</div>'}</div>`}
+
+async function renderSettings(){const [st,d]=await Promise.all([api("state"),api("diag")]);
+  $("#main").innerHTML=`<div class="card"><h3>Configuración</h3>
+   <div class="mut">Intervalo, ubicación y servicio de notificación se cambian en la pestaña <b>Configuración</b> del add-on.</div>
+   <div style="margin-top:8px">Cada ${st.interval_minutes} min · Notificaciones: ${esc(st.notify_service||"notificación persistente de HA")}</div>
+   <label>ID de usuario de Wallapop (mis anuncios)</label><div class="row"><input id="uid" value="${esc(st.my_user_id||"")}"><button onclick="saveUid()">Guardar</button></div></div>
+   <h2>Últimos ciclos</h2><div class="card">${d.runs.map(r=>`<div class="item"><div class="grow"><div>${ago(r.started)} · ${Math.round(r.finished-r.started)} s · ${r.requests} peticiones</div><div class="mut">${esc(r.message)}</div></div></div>`).join("")||'<div class="mut">Ninguno</div>'}</div>
+   <h2>Diagnóstico (últimas respuestas de Wallapop)</h2>${d.requests.map(q=>`<div class="card"><div class="mut">${q.status} · ${ago(q.ts)}</div><div style="font-size:12px;word-break:break-all">${esc(q.url)}</div><pre>${esc(q.body)}</pre></div>`).join("")||'<div class="mut">Aún no hay peticiones.</div>'}`}
+async function saveUid(){await api("settings",{method:"POST",body:{my_user_id:$("#uid").value}});runNow();render()}
+
+render();refreshState();setInterval(async()=>{const was=$("#runBtn").disabled;const s=await refreshState();if(was&&s&&!s.running)render()},5000);
+</script>
+</body>
+</html>

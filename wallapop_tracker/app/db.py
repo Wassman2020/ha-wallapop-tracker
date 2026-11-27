@@ -1,0 +1,377 @@
+import sqlite3
+import statistics
+import time
+import unicodedata
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS searches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  keywords TEXT NOT NULL,
+  min_price REAL, max_price REAL, distance_km INTEGER,
+  include_words TEXT DEFAULT '', exclude_words TEXT DEFAULT '',
+  extra_params TEXT DEFAULT '', alert_below REAL,
+  active INTEGER DEFAULT 1,
+  last_run_at REAL, last_count INTEGER, last_error TEXT,
+  created_at REAL
+);
+CREATE TABLE IF NOT EXISTS listings (
+  id TEXT PRIMARY KEY,
+  title TEXT, price REAL, currency TEXT, url TEXT, image TEXT, city TEXT, user_id TEXT,
+  status TEXT,               -- active | reserved | sold | gone
+  first_seen REAL, last_seen REAL, status_changed_at REAL,
+  first_price REAL,
+  watched INTEGER DEFAULT 0, mine INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0,
+  my_search_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS listing_search (
+  listing_id TEXT, search_id INTEGER, first_seen REAL, last_seen REAL,
+  PRIMARY KEY (listing_id, search_id)
+);
+CREATE TABLE IF NOT EXISTS price_history (listing_id TEXT, price REAL, ts REAL);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, listing_id TEXT, type TEXT,
+  old TEXT, new TEXT, ts REAL
+);
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, started REAL, finished REAL,
+  requests INTEGER, message TEXT
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE INDEX IF NOT EXISTS ix_ls_search ON listing_search(search_id);
+CREATE INDEX IF NOT EXISTS ix_ev_ts ON events(ts);
+CREATE INDEX IF NOT EXISTS ix_ph ON price_history(listing_id);
+"""
+
+ACTIVE = ("active", "reserved")
+DAY = 86400
+
+
+def connect(path):
+    conn = sqlite3.connect(path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    conn.commit()
+    return conn
+
+
+def norm(s):
+    s = unicodedata.normalize("NFKD", (s or "").lower())
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def words(s):
+    return [w.strip() for w in norm(s).split(",") if w.strip()]
+
+
+def passes_filters(item, s):
+    t = norm(item.get("title"))
+    if any(w not in t for w in words(s["include_words"])):
+        return False
+    if any(w in t for w in words(s["exclude_words"])):
+        return False
+    return True
+
+
+# ---------- settings ----------
+def get_setting(c, k, default=None):
+    r = c.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()
+    return r["value"] if r else default
+
+
+def set_setting(c, k, v):
+    c.execute("INSERT INTO settings(key,value) VALUES(?,?) "
+              "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
+    c.commit()
+
+
+# ---------- searches ----------
+SEARCH_FIELDS = ("name", "keywords", "min_price", "max_price", "distance_km",
+                 "include_words", "exclude_words", "extra_params", "alert_below", "active")
+
+
+def _clean_search(d):
+    out = {}
+    for f in SEARCH_FIELDS:
+        if f not in d:
+            continue
+        v = d[f]
+        if f in ("min_price", "max_price", "alert_below"):
+            v = float(v) if v not in (None, "") else None
+        elif f == "distance_km":
+            v = int(v) if v not in (None, "", 0, "0") else None
+        elif f == "active":
+            v = 1 if v else 0
+        else:
+            v = (v or "").strip()
+        out[f] = v
+    return out
+
+
+def create_search(c, d):
+    d = _clean_search(d)
+    if not d.get("keywords"):
+        raise ValueError("Faltan palabras clave")
+    d.setdefault("name", d["keywords"])
+    d["name"] = d["name"] or d["keywords"]
+    d["created_at"] = time.time()
+    cols = ",".join(d)
+    cur = c.execute(f"INSERT INTO searches({cols}) VALUES({','.join('?' * len(d))})",
+                    tuple(d.values()))
+    c.commit()
+    return cur.lastrowid
+
+
+def update_search(c, sid, d):
+    d = _clean_search(d)
+    if d:
+        c.execute(f"UPDATE searches SET {','.join(k + '=?' for k in d)} WHERE id=?",
+                  (*d.values(), sid))
+        c.commit()
+
+
+def delete_search(c, sid):
+    c.execute("DELETE FROM searches WHERE id=?", (sid,))
+    c.execute("DELETE FROM listing_search WHERE search_id=?", (sid,))
+    c.execute("UPDATE listings SET my_search_id=NULL WHERE my_search_id=?", (sid,))
+    c.commit()
+
+
+def searches(c, only_active=False):
+    q = "SELECT * FROM searches" + (" WHERE active=1" if only_active else "") + " ORDER BY id"
+    return [dict(r) for r in c.execute(q)]
+
+
+def get_search(c, sid):
+    r = c.execute("SELECT * FROM searches WHERE id=?", (sid,)).fetchone()
+    return dict(r) if r else None
+
+
+def mark_search_run(c, sid, ts, count, error=None):
+    c.execute("UPDATE searches SET last_run_at=?, last_count=?, last_error=? WHERE id=?",
+              (ts, count, error, sid))
+    c.commit()
+
+
+def search_error(c, sid, error):
+    c.execute("UPDATE searches SET last_error=? WHERE id=?", (error, sid))
+    c.commit()
+
+
+# ---------- listings ----------
+def _event(c, lid, typ, old, new, ts):
+    c.execute("INSERT INTO events(listing_id,type,old,new,ts) VALUES(?,?,?,?,?)",
+              (lid, typ, None if old is None else str(old), None if new is None else str(new), ts))
+    return {"listing_id": lid, "type": typ, "old": old, "new": new}
+
+
+def status_of(it):
+    if it.get("sold"):
+        return "sold"
+    if it.get("gone"):
+        return "gone"
+    if it.get("reserved"):
+        return "reserved"
+    return "active"
+
+
+def upsert_listing(c, it, ts, mine=False):
+    """Inserta/actualiza un anuncio. Devuelve (eventos, es_nuevo)."""
+    row = c.execute("SELECT * FROM listings WHERE id=?", (it["id"],)).fetchone()
+    status = status_of(it)
+    evs = []
+    if row is None:
+        c.execute(
+            "INSERT INTO listings(id,title,price,currency,url,image,city,user_id,status,"
+            "first_seen,last_seen,status_changed_at,first_price,mine) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (it["id"], it["title"], it["price"], it["currency"], it["url"], it["image"],
+             it["city"], it["user_id"], status, ts, ts, ts, it["price"], 1 if mine else 0))
+        if it["price"] is not None:
+            c.execute("INSERT INTO price_history VALUES(?,?,?)", (it["id"], it["price"], ts))
+        evs.append(_event(c, it["id"], "new", None, it["price"], ts))
+        return evs, True
+    if it["price"] is not None and row["price"] is not None and abs(it["price"] - row["price"]) > 0.001:
+        c.execute("INSERT INTO price_history VALUES(?,?,?)", (it["id"], it["price"], ts))
+        evs.append(_event(c, it["id"], "price", row["price"], it["price"], ts))
+    changed_at = row["status_changed_at"]
+    if row["status"] != status:
+        typ = "reappeared" if row["status"] in ("sold", "gone") and status in ACTIVE else status
+        evs.append(_event(c, it["id"], typ, row["status"], status, ts))
+        changed_at = ts
+    c.execute(
+        "UPDATE listings SET title=?, price=COALESCE(?,price), url=COALESCE(?,url), "
+        "image=COALESCE(?,image), city=COALESCE(?,city), user_id=COALESCE(?,user_id), "
+        "status=?, last_seen=?, status_changed_at=?, mine=MAX(mine,?) WHERE id=?",
+        (it["title"] or row["title"], it["price"], it["url"], it["image"], it["city"],
+         it["user_id"], status, ts, changed_at, 1 if mine else 0, it["id"]))
+    return evs, False
+
+
+def set_gone(c, lid, ts):
+    row = c.execute("SELECT status FROM listings WHERE id=?", (lid,)).fetchone()
+    if row and row["status"] not in ("gone", "sold"):
+        c.execute("UPDATE listings SET status='gone', status_changed_at=? WHERE id=?", (ts, lid))
+        return [_event(c, lid, "gone", row["status"], "gone", ts)]
+    return []
+
+
+def link(c, lid, sid, ts):
+    c.execute("INSERT INTO listing_search VALUES(?,?,?,?) ON CONFLICT(listing_id,search_id) "
+              "DO UPDATE SET last_seen=excluded.last_seen", (lid, sid, ts, ts))
+
+
+def missing_for_search(c, sid, before):
+    q = ("SELECT l.id FROM listings l JOIN listing_search ls ON ls.listing_id=l.id "
+         "WHERE ls.search_id=? AND ls.last_seen<? AND l.status IN ('active','reserved') "
+         "AND l.last_seen<?")
+    return [r["id"] for r in c.execute(q, (sid, before, before))]
+
+
+def missing_mine(c, before):
+    return [r["id"] for r in c.execute(
+        "SELECT id FROM listings WHERE mine=1 AND last_seen<? AND status IN ('active','reserved')",
+        (before,))]
+
+
+def watched_to_check(c, before):
+    return [r["id"] for r in c.execute(
+        "SELECT id FROM listings WHERE watched=1 AND last_seen<? AND status IN ('active','reserved')",
+        (before,))]
+
+
+def set_flag(c, lid, flag, value):
+    assert flag in ("watched", "hidden")
+    c.execute(f"UPDATE listings SET {flag}=? WHERE id=?", (1 if value else 0, lid))
+    c.commit()
+
+
+def assign_search(c, lid, sid):
+    c.execute("UPDATE listings SET my_search_id=? WHERE id=?", (sid, lid))
+    c.commit()
+
+
+def get_listing(c, lid):
+    r = c.execute("SELECT * FROM listings WHERE id=?", (lid,)).fetchone()
+    return dict(r) if r else None
+
+
+def history(c, lid):
+    return [dict(r) for r in c.execute(
+        "SELECT price, ts FROM price_history WHERE listing_id=? ORDER BY ts", (lid,))]
+
+
+def is_flagged(c, lid):
+    r = c.execute("SELECT watched, mine, title, price, url FROM listings WHERE id=?",
+                  (lid,)).fetchone()
+    return dict(r) if r else None
+
+
+# ---------- stats ----------
+def _q(vals, p):
+    if not vals:
+        return None
+    vals = sorted(vals)
+    k = (len(vals) - 1) * p
+    f = int(k)
+    return round(vals[f] + (vals[min(f + 1, len(vals) - 1)] - vals[f]) * (k - f), 2)
+
+
+def _summary(vals):
+    if not vals:
+        return {"n": 0}
+    return {"n": len(vals), "min": min(vals), "p25": _q(vals, .25),
+            "median": round(statistics.median(vals), 2), "p75": _q(vals, .75), "max": max(vals)}
+
+
+def active_listings(c, s):
+    if not s.get("last_run_at"):
+        return []
+    q = ("SELECT l.* FROM listings l JOIN listing_search ls ON ls.listing_id=l.id "
+         "WHERE ls.search_id=? AND ls.last_seen>=? AND l.status IN ('active','reserved') "
+         "ORDER BY l.price")
+    return [dict(r) for r in c.execute(q, (s["id"], s["last_run_at"] - 1))]
+
+
+def disappeared_listings(c, sid, days=30):
+    q = ("SELECT l.* FROM listings l JOIN listing_search ls ON ls.listing_id=l.id "
+         "WHERE ls.search_id=? AND l.status IN ('sold','gone') AND l.status_changed_at>=? "
+         "ORDER BY l.status_changed_at DESC")
+    return [dict(r) for r in c.execute(q, (sid, time.time() - days * DAY))]
+
+
+def search_stats(c, s, days=30):
+    act = [l for l in active_listings(c, s) if not l["hidden"]]
+    gone = [l for l in disappeared_listings(c, s["id"], days) if not l["hidden"]]
+    prices_act = [l["price"] for l in act if l["price"] is not None and not l["mine"]]
+    prices_gone = [l["price"] for l in gone if l["price"] is not None and not l["mine"]]
+    dom = [(l["status_changed_at"] - l["first_seen"]) / DAY for l in gone
+           if l["first_seen"] and l["status_changed_at"] and not l["mine"]]
+    a, g = _summary(prices_act), _summary(prices_gone)
+    if g["n"] >= 3:
+        rec = {"low": g["p25"], "high": g["median"], "basis": "desaparecidos"}
+    elif a["n"] >= 3:
+        rec = {"low": a["p25"], "high": a["median"], "basis": "activos"}
+    else:
+        rec = None
+    return {
+        "active": a,
+        "reserved": sum(1 for l in act if l["status"] == "reserved"),
+        "gone": g,
+        "sold_flagged": sum(1 for l in gone if l["status"] == "sold"),
+        "days_on_market": round(statistics.median(dom), 1) if dom else None,
+        "recommended": rec,
+        "window_days": days,
+    }
+
+
+def percentile_in(price, prices):
+    if price is None or not prices:
+        return None
+    cheaper = sum(1 for p in prices if p < price)
+    return round(100 * cheaper / len(prices))
+
+
+def mine(c):
+    rows = [dict(r) for r in c.execute(
+        "SELECT * FROM listings WHERE mine=1 ORDER BY status, title")]
+    srch = {s["id"]: s for s in searches(c)}
+    for r in rows:
+        s = srch.get(r["my_search_id"])
+        if s:
+            act = [l["price"] for l in active_listings(c, s)
+                   if not l["hidden"] and not l["mine"] and l["price"] is not None]
+            r["market"] = search_stats(c, s)
+            r["percentile"] = percentile_in(r["price"], act)
+            r["search_name"] = s["name"]
+    return rows
+
+
+def watched(c):
+    return [dict(r) for r in c.execute(
+        "SELECT * FROM listings WHERE watched=1 ORDER BY "
+        "CASE status WHEN 'active' THEN 0 WHEN 'reserved' THEN 1 ELSE 2 END, status_changed_at DESC")]
+
+
+def events(c, limit=100, only_flagged=False):
+    q = ("SELECT e.*, l.title, l.url, l.image, l.watched, l.mine FROM events e "
+         "LEFT JOIN listings l ON l.id=e.listing_id ")
+    if only_flagged:
+        q += "WHERE (l.watched=1 OR l.mine=1) "
+    else:
+        q += "WHERE e.type!='new' "
+    q += "ORDER BY e.ts DESC LIMIT ?"
+    return [dict(r) for r in c.execute(q, (limit,))]
+
+
+def auto_assign(c):
+    """Asigna mis anuncios a la primera búsqueda cuyos filtros pasen el título."""
+    ss = searches(c)
+    for r in c.execute("SELECT id, title FROM listings WHERE mine=1 AND my_search_id IS NULL").fetchall():
+        t = norm(r["title"])
+        for s in ss:
+            kws = [w for w in norm(s["keywords"]).split() if len(w) > 2]
+            if passes_filters({"title": r["title"]}, s) and kws and all(w in t for w in kws):
+                c.execute("UPDATE listings SET my_search_id=? WHERE id=?", (s["id"], r["id"]))
+                break
+    c.commit()

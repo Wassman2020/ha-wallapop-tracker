@@ -1,0 +1,31 @@
+name: Wallapop Tracker
+version: "0.1.0"
+slug: wallapop_tracker
+description: Sigue precios en Wallapop y detecta qué anuncios se venden o desaparecen
+url: https://github.com/Wassman2020/ha-wallapop-tracker
+arch:
+  - amd64
+  - aarch64
+  - armv7
+init: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:tag-search
+panel_title: Wallapop
+homeassistant_api: true
+options:
+  latitude: 40.4168
+  longitude: -3.7038
+  interval_minutes: 180
+  max_pages: 3
+  max_detail_checks: 60
+  notify_service: ""
+  my_user_id: ""
+schema:
+  latitude: float
+  longitude: float
+  interval_minutes: int(30,1440)
+  max_pages: int(1,10)
+  max_detail_checks: int(0,300)
+  notify_service: str?
+  my_user_id: str?
