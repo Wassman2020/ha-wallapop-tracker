@@ -19,7 +19,7 @@ DATA = Path(os.environ.get("DATA_DIR", "/data"))
 STATIC = Path(__file__).parent / "static"
 DEFAULTS = {
     "latitude": 40.4168, "longitude": -3.7038, "interval_minutes": 180,
-    "max_pages": 3, "max_detail_checks": 60, "notify_service": "", "my_user_id": "",
+    "max_pages": 5, "max_detail_checks": 60, "notify_service": "", "my_user_id": "",
 }
 
 SEED = [
@@ -48,6 +48,7 @@ DATA.mkdir(parents=True, exist_ok=True)
 CONN = D.connect(str(DATA / "wallapop.db"))
 LOCK = asyncio.Lock()
 RUN_NOW = asyncio.Event()
+DISCARDED = {}  # search_id -> [(item, motivo)] del último ciclo
 STATE = {"running": False, "last_run": None, "last_message": None, "next_run": None,
          "progress": None}
 
@@ -134,7 +135,11 @@ async def run_cycle():
                         msgs.append(f"{s['name']}: error {e}")
                         continue
                     ts = time.time()
-                    kept = [i for i in items if D.passes_filters(i, s)]
+                    kept, dropped = [], []
+                    for i in items:
+                        why = D.filter_reason(i, s)
+                        (dropped.append({**i, "reason": why}) if why else kept.append(i))
+                    DISCARDED[s["id"]] = dropped
                     for it in kept:
                         e, is_new = D.upsert_listing(CONN, it, ts)
                         evs += e
@@ -285,7 +290,8 @@ async def search_detail(req):
     days = int(req.query.get("days", 30))
     return J({"search": s, "stats": D.search_stats(CONN, s, days),
               "active": D.active_listings(CONN, s),
-              "disappeared": D.disappeared_listings(CONN, s, days)})
+              "disappeared": D.disappeared_listings(CONN, s, days),
+              "discarded": DISCARDED.get(s["id"], [])})
 
 
 @routes.post("/api/listings/{lid}/{action}")

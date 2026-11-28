@@ -79,17 +79,30 @@ def words(s):
     return [w.strip() for w in norm(s).split(",") if w.strip()]
 
 
-def passes_filters(item, s):
-    t = norm(item.get("title"))
-    if any(w not in t for w in words(s["include_words"])):
-        return False
-    if any(w in t for w in words(s["exclude_words"])):
-        return False
+def compact(s):
+    """'G5-B1', 'g5 b1' y 'G5B1' se consideran iguales."""
+    return "".join(ch for ch in norm(s) if ch.isalnum())
+
+
+def filter_reason(item, s):
+    """None si el anuncio pasa los filtros; si no, el motivo."""
+    title = compact(item.get("title"))
+    full = title + compact(item.get("description"))
+    for w in words(s.get("include_words")):
+        if compact(w) not in full:
+            return f"no contiene «{w}»"
+    for w in words(s.get("exclude_words")):
+        if compact(w) in title:
+            return f"título contiene «{w}»"
     ship = s.get("shipping") or "any"
     if ship != "any" and item.get("shippable") is not None \
             and item["shippable"] != (ship == "yes"):
-        return False
-    return True
+        return "con envío" if item["shippable"] else "sin envío"
+    return None
+
+
+def passes_filters(item, s):
+    return filter_reason(item, s) is None
 
 
 # ---------- settings ----------

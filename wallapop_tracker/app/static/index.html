@@ -119,6 +119,10 @@ async function renderSearch(id){const d=await api("searches/"+id);const s=d.sear
   <h2>Desaparecidos últimos ${d.stats.window_days} días (${d.disappeared.length})</h2>
   <div class="mut" style="margin-bottom:6px">Anuncios que estaban y ya no: vendidos o retirados. Su precio es la mejor pista de lo que el mercado paga.</div>
   <div class="card">${sortL(d.disappeared,"status_changed_at").map(l=>listingRow(l,{gone:1,hide:1})).join("")||'<div class="mut">Ninguno aún. Necesita unos días de seguimiento.</div>'}</div>
+  ${d.discarded.length?`<h2>Descartados por filtros en la última búsqueda (${d.discarded.length})</h2>
+  <div class="mut" style="margin-bottom:6px">Wallapop los devolvió pero no cuentan. Si alguno debería contar, ajusta las palabras en <i>Editar</i>.</div>
+  <details class="card"><summary class="mut">Ver descartados</summary>${sortL(d.discarded).map(l=>`<div class="item">${l.image?`<img src="${esc(l.image)}" loading="lazy" referrerpolicy="no-referrer">`:"<img>"}
+   <div class="grow"><div class="t"><a href="${esc(l.url)}" target="_blank" style="color:inherit">${esc(l.title)}</a></div><div class="mut">${esc(l.reason)}</div></div><div class="price">${eur(l.price)}</div></div>`).join("")}</details>`:""}
   ${hid.length?`<h2>Excluidos de estadísticas (${hid.length})</h2><div class="card">${hid.map(l=>listingRow(l,{hide:1})).join("")}</div>`:""}`}
 
 function editSearch(id){const s=SEARCHES.find(x=>x.id===id)||{active:1};
@@ -129,7 +133,7 @@ function editSearch(id){const s=SEARCHES.find(x=>x.id===id)||{active:1};
   <div><label>Precio máx.</label><input id="f_max_price" type="number" value="${s.max_price??""}"></div></div>
   <label>Distancia máx. (km, vacío = toda España)</label><input id="f_distance_km" type="number" value="${s.distance_km??""}">
   <label>Envío</label><select id="f_shipping">${[["any","Cualquiera"],["yes","Solo con envío"],["no","Solo sin envío"]].map(([v,l])=>`<option value="${v}" ${(s.shipping||"any")===v?"selected":""}>${l}</option>`).join("")}</select>
-  <label>El título debe contener (separado por comas)</label><input id="f_include_words" value="${esc(s.include_words)}" placeholder="g5b1">
+  <label>Debe contener en título o descripción (separado por comas; ignora espacios y guiones)</label><input id="f_include_words" value="${esc(s.include_words)}" placeholder="g5b1">
   <label>Excluir si el título contiene</label><input id="f_exclude_words" value="${esc(s.exclude_words)}" placeholder="funda, solo caja, roto">
   <label>Avisarme de anuncios nuevos por debajo de (€)</label><input id="f_alert_below" type="number" value="${s.alert_below??""}">
   <label>Parámetros extra de la API (avanzado)</label><input id="f_extra_params" value="${esc(s.extra_params)}" placeholder="condition=as_good_as_new">
