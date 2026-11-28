@@ -205,13 +205,22 @@ function simBlock(r){if(!r)return"";const e=r.estimate;
      <div class="mut">Parecido ${Math.round(l.score*100)}%${l.distance_km!=null?` · ${Math.round(l.distance_km)} km`:""}${l.reserved?" · reservado":""}</div></div><div class="price">${eur(l.price)}</div></div>`).join("")}</details>`:""}`}
 async function simRun(btn,body){btn.disabled=true;const o=btn.textContent;btn.textContent="Buscando… (~20 s)";
   try{const r=await api("similar",{method:"POST",body});if(!body.listing_id)SIMFREE=r;render()}catch(e){alert(e.message);btn.disabled=false;btn.textContent=o}}
-async function renderSimilar(){const [rows,cache]=await Promise.all([api("mine"),api("similar")]);
+let SIMPOLL=null;
+async function simAll(onlyMissing){try{await api("similar_all",{method:"POST",body:{only_missing:onlyMissing}});render()}catch(e){alert(e.message)}}
+function simPoll(){if(SIMPOLL)return;SIMPOLL=setInterval(async()=>{const st=await api("similar_all");if(tab!=="similar"){clearInterval(SIMPOLL);SIMPOLL=null;return}
+  const el=$("#simall");if(el&&st.running)el.innerHTML=simAllTxt(st);if(!st.running){clearInterval(SIMPOLL);SIMPOLL=null;render()}},4000)}
+const simAllTxt=st=>`⏳ Buscando similares ${st.done+1>st.total?st.total:st.done+1}/${st.total}${st.current?`: ${esc(st.current)}`:""} <span class="mut">(~20 s por anuncio; puedes cerrar el panel)</span>`;
+async function renderSimilar(){const [rows,cache,sa]=await Promise.all([api("mine"),api("similar"),api("similar_all")]);
   let h=`<div class="card"><div class="mut">Para productos que no se encuentran con una búsqueda exacta (ropa, tallas, lotes…): lanza varias búsquedas más amplias a partir del título y puntúa los resultados por parecido, dando más peso a tallas, edades y modelos.</div>
    <label>Buscar similares a un texto</label><input id="simtxt" placeholder="Conjunto nieve Descente esquí niño 6-7 años" value="${esc(SIMFREE?.text||"")}">
    <div class="row" style="margin-top:8px"><select id="simship" style="width:auto"><option value="any">Con o sin envío</option><option value="yes">Solo con envío</option><option value="no">Solo sin envío</option></select>
    <button class="pri" onclick="simRun(this,{text:$('#simtxt').value,shipping:$('#simship').value})">Buscar</button></div>${simBlock(SIMFREE)}</div>`;
   const act=rows.filter(l=>["active","reserved"].includes(l.status));
-  if(act.length)h+=`<h2>Mis anuncios</h2>`+act.map(l=>`<div class="card">${listingRow(l)}
+  const missing=act.filter(l=>!cache[l.id]).length;
+  if(act.length){h+=`<h2>Mis anuncios</h2><div class="card" id="simall">${sa.running?simAllTxt(sa):`<div class="row" style="flex-wrap:wrap"><button class="pri" onclick="simAll(false)">Buscar similares de todos (${act.length})</button>
+     ${missing&&missing<act.length?`<button onclick="simAll(true)">Solo los que faltan (${missing})</button>`:""}</div>
+     <div class="mut" style="margin-top:6px">Unos ${Math.ceil(act.length*20/60)} min en segundo plano.${sa.error?` <span style="color:var(--bad)">⚠ ${esc(sa.error)}</span>`:sa.finished?` Última vez ${ago(sa.finished)}.`:""}</div>`}</div>`;if(sa.running)simPoll()}
+  if(act.length)h+=act.map(l=>`<div class="card">${listingRow(l)}
     <div class="row" style="margin-top:6px"><span class="grow mut">${l.shippable==null?"":l.shippable?"Compara con anuncios 📦 con envío":"Compara con anuncios sin envío"}</span>
     <button class="sm ${cache[l.id]?"":"pri"}" onclick="simRun(this,{listing_id:'${l.id}'})">${cache[l.id]?"↻ Actualizar":"Buscar similares"}</button></div>
     ${simBlock(cache[l.id])}${cache[l.id]?.estimate&&l.price?`<div style="margin-top:4px">${(()=>{const d=l.price-cache[l.id].estimate.estimate,p=Math.round(100*d/cache[l.id].estimate.estimate);return Math.abs(p)<=5?"🟢 Tu precio está alineado":d>0?`🔴 Estás ${eur(d)} (${p}%) por encima`:`🟡 Estás ${eur(-d)} (${-p}%) por debajo`})()}</div>`:""}</div>`).join("");

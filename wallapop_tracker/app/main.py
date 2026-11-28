@@ -420,6 +420,58 @@ async def run_similar(req):
     return J(res)
 
 
+SIM_ALL = {"running": False, "done": 0, "total": 0, "current": None, "error": None, "finished": None}
+
+
+async def _similar_all(ids):
+    SIM_ALL.update(running=True, done=0, total=len(ids), error=None, current=None)
+    try:
+        async with SIM_LOCK:
+            mine_ids = {r["id"] for r in CONN.execute("SELECT id FROM listings WHERE mine=1")}
+            async with Client(OPT["latitude"], OPT["longitude"]) as c:
+                for lid in ids:
+                    l = D.get_listing(CONN, lid)
+                    if not l:
+                        continue
+                    SIM_ALL["current"] = l["title"]
+                    ship = None if l["shippable"] is None else bool(l["shippable"])
+                    try:
+                        res = await SIM.find_similar(c, l["title"], exclude_ids=mine_ids,
+                                                     shippable=ship)
+                    except RateLimited as e:
+                        SIM_ALL["error"] = f"Wallapop limitó las peticiones ({e}); reinténtalo más tarde"
+                        break
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("Similares %s: %s", lid, e)
+                        SIM_ALL["done"] += 1
+                        continue
+                    res["ts"] = time.time()
+                    D.save_similar(CONN, lid, res["ts"], res)
+                    SIM_ALL["done"] += 1
+    finally:
+        SIM_ALL.update(running=False, current=None, finished=time.time())
+
+
+@routes.post("/api/similar_all")
+async def similar_all(req):
+    body = await req.json() if req.can_read_body else {}
+    if SIM_ALL["running"] or SIM_LOCK.locked():
+        return J({"error": "Ya hay una búsqueda de similares en marcha"}, 409)
+    q = "SELECT id FROM listings WHERE mine=1 AND status IN ('active','reserved')"
+    if body.get("only_missing"):
+        q += " AND id NOT IN (SELECT listing_id FROM similar_cache)"
+    ids = [r["id"] for r in CONN.execute(q + " ORDER BY title")]
+    if not ids:
+        return J({"error": "No hay anuncios pendientes"}, 400)
+    asyncio.create_task(_similar_all(ids))
+    return J({"ok": True, "total": len(ids)})
+
+
+@routes.get("/api/similar_all")
+async def similar_all_state(_):
+    return J(SIM_ALL)
+
+
 @routes.get("/api/similar")
 async def get_similar(_):
     return J(D.similar_cache(CONN))
