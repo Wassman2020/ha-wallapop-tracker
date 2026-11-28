@@ -25,7 +25,8 @@ button.pri{background:var(--acc);border-color:var(--acc);color:#fff}button.sm{pa
 .item img{width:52px;height:52px;object-fit:cover;border-radius:8px;background:var(--bg);flex:none}
 .item .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.price{font-weight:700;white-space:nowrap}
 .tag{font-size:11px;padding:2px 6px;border-radius:10px;background:var(--bg);color:var(--mut);margin-left:4px}
-.tag.reserved{background:#fff1dc;color:#9a5b00}.tag.sold{background:#dff5e8;color:#1d6b3c}.tag.gone{background:#f3e1e1;color:#8a2b2b}.tag.mine{background:#dff6f3;color:#0b7c6e}
+.tag.reserved{background:#fff1dc;color:#9a5b00}.tag.sold{background:#dff5e8;color:#1d6b3c}.tag.gone{background:#f3e1e1;color:#8a2b2b}.tag.mine{background:#dff6f3;color:#0b7c6e}.tag.ship{background:#e4ecfb;color:#2b4f9a}
+.sortbar{display:flex;gap:8px;align-items:center;margin:8px 0}.sortbar select{width:auto;flex:1}
 .star{border:0;background:none;font-size:20px;padding:4px;color:var(--mut)}.star.on{color:#f2b01e}
 input,select{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font-size:15px}
 label{display:block;font-size:13px;color:var(--mut);margin:8px 0 3px}
@@ -49,6 +50,14 @@ pre{white-space:pre-wrap;word-break:break-all;font-size:11px;background:var(--bg
 <script>
 const TABS=[["searches","Búsquedas"],["mine","Mis anuncios"],["watched","Seguidos"],["events","Actividad"],["settings","Ajustes"]];
 let tab="searches", view=null, SEARCHES=[];
+let SORT=(()=>{try{return localStorage.getItem("wt_sort")||"price_asc"}catch(e){return"price_asc"}})();
+const SORTS={price_asc:"Precio ↑",price_desc:"Precio ↓",distance:"Distancia",recent:"Más recientes"};
+const sortL=(arr,recentKey="first_seen")=>[...arr].sort((a,b)=>{const n=v=>v==null?Infinity:v;
+  if(SORT==="price_asc")return n(a.price)-n(b.price);if(SORT==="price_desc")return n(b.price===null?-Infinity:b.price)-n(a.price===null?-Infinity:a.price);
+  if(SORT==="distance")return n(a.distance_km)-n(b.distance_km);return (b[recentKey]||0)-(a[recentKey]||0)});
+function setSort(v){SORT=v;try{localStorage.setItem("wt_sort",v)}catch(e){};render()}
+const sortBar=()=>`<div class="sortbar"><span class="mut">Ordenar</span><select onchange="setSort(this.value)">${Object.entries(SORTS).map(([k,l])=>`<option value="${k}" ${k===SORT?"selected":""}>${l}</option>`).join("")}</select></div>`;
+const SHIPL={any:"",yes:"solo con envío",no:"solo sin envío"};
 const $=s=>document.querySelector(s);
 const api=async(p,o={})=>{const r=await fetch("api/"+p,{headers:{"Content-Type":"application/json"},...o,body:o.body?JSON.stringify(o.body):undefined});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j};
 const eur=v=>v==null?"–":(Math.round(v*100)/100).toLocaleString("es-ES")+" €";
@@ -84,7 +93,7 @@ function statsBlock(st){const a=st.active,g=st.gone;
 async function renderSearches(){SEARCHES=await api("searches");
   $("#main").innerHTML=(SEARCHES.length?SEARCHES.map(s=>`<div class="card" onclick="openSearch(${s.id})" style="cursor:pointer">
    <div class="row"><div class="grow"><h3>${esc(s.name)}${s.active?"":' <span class="tag">pausada</span>'}</h3>
-   <div class="mut">"${esc(s.keywords)}"${s.min_price!=null||s.max_price!=null?` · ${eur(s.min_price)}–${eur(s.max_price)}`:""} · ${ago(s.last_run_at)}</div>
+   <div class="mut">"${esc(s.keywords)}"${s.min_price!=null||s.max_price!=null?` · ${eur(s.min_price)}–${eur(s.max_price)}`:""}${SHIPL[s.shipping]?` · ${SHIPL[s.shipping]}`:""} · ${ago(s.last_run_at)}</div>
    ${s.last_error?`<div class="mut" style="color:var(--bad)">⚠ ${esc(s.last_error)}</div>`:""}</div><span class="mut">›</span></div>
    ${s.last_run_at?statsBlock(s.stats):'<div class="mut" style="margin-top:6px">Aún sin datos: se rellenará en la próxima comprobación.</div>'}</div>`).join(""):'<div class="empty">No hay búsquedas.</div>')
    +`<button class="pri" onclick="editSearch()">+ Nueva búsqueda</button>`}
@@ -92,8 +101,8 @@ async function renderSearches(){SEARCHES=await api("searches");
 function openSearch(id){view=id;render()}
 function listingRow(l,opts={}){return `<div class="item">
   ${l.image?`<img src="${esc(l.image)}" loading="lazy" referrerpolicy="no-referrer">`:'<img>'}
-  <div class="grow"><div class="t">${l.url?`<a href="${esc(l.url)}" target="_blank" style="color:inherit">${esc(l.title)}</a>`:esc(l.title)}${tag(l.status)}${l.mine?'<span class="tag mine">mío</span>':""}</div>
-  <div class="mut">${esc(l.city||"")} ${opts.gone?`· ${days(l.first_seen,l.status_changed_at)} en venta · ${ago(l.status_changed_at)}`:`· visto desde ${ago(l.first_seen)}`}${l.first_price&&l.price&&l.first_price!==l.price?` · antes ${eur(l.first_price)}`:""}</div></div>
+  <div class="grow"><div class="t">${l.url?`<a href="${esc(l.url)}" target="_blank" style="color:inherit">${esc(l.title)}</a>`:esc(l.title)}${tag(l.status)}${l.mine?'<span class="tag mine">mío</span>':""}${l.shippable?'<span class="tag ship">📦 envío</span>':""}</div>
+  <div class="mut">${esc(l.city||"")}${l.distance_km!=null?` (${Math.round(l.distance_km)} km)`:""} ${opts.gone?`· ${days(l.first_seen,l.status_changed_at)} en venta · ${ago(l.status_changed_at)}`:`· visto desde ${ago(l.first_seen)}`}${l.first_price&&l.price&&l.first_price!==l.price?` · antes ${eur(l.first_price)}`:""}</div></div>
   <div class="price">${eur(l.price)}</div>
   ${l.mine?"":`<button class="star ${l.watched?"on":""}" title="Seguir" onclick="toggle(event,'${l.id}','watched',${!l.watched})">★</button>`}
   ${opts.hide?`<button class="sm" title="${l.hidden?"Volver a contar":"No contar en estadísticas"}" onclick="toggle(event,'${l.id}','hidden',${!l.hidden})">${l.hidden?"↺":"✕"}</button>`:""}
@@ -104,11 +113,12 @@ async function renderSearch(id){const d=await api("searches/"+id);const s=d.sear
   const act=d.active.filter(l=>!l.hidden),hid=d.active.filter(l=>l.hidden);
   $("#main").innerHTML=`<button class="sm" onclick="go('searches')">‹ Volver</button>
   <div class="card" style="margin-top:8px"><div class="row"><h3 class="grow">${esc(s.name)}</h3><button class="sm" onclick="editSearch(${s.id})">Editar</button></div>
-  ${statsBlock(d.stats)}</div>
-  <h2>Activos ahora (${act.length})</h2><div class="card">${act.map(l=>listingRow(l,{hide:1})).join("")||'<div class="mut">Sin anuncios todavía</div>'}</div>
+  ${SHIPL[s.shipping]?`<div class="mut" style="margin-top:6px">📦 Filtrado: ${SHIPL[s.shipping]}</div>`:""}${statsBlock(d.stats)}</div>
+  ${sortBar()}
+  <h2>Activos ahora (${act.length})</h2><div class="card">${sortL(act).map(l=>listingRow(l,{hide:1})).join("")||'<div class="mut">Sin anuncios todavía</div>'}</div>
   <h2>Desaparecidos últimos ${d.stats.window_days} días (${d.disappeared.length})</h2>
   <div class="mut" style="margin-bottom:6px">Anuncios que estaban y ya no: vendidos o retirados. Su precio es la mejor pista de lo que el mercado paga.</div>
-  <div class="card">${d.disappeared.map(l=>listingRow(l,{gone:1,hide:1})).join("")||'<div class="mut">Ninguno aún. Necesita unos días de seguimiento.</div>'}</div>
+  <div class="card">${sortL(d.disappeared,"status_changed_at").map(l=>listingRow(l,{gone:1,hide:1})).join("")||'<div class="mut">Ninguno aún. Necesita unos días de seguimiento.</div>'}</div>
   ${hid.length?`<h2>Excluidos de estadísticas (${hid.length})</h2><div class="card">${hid.map(l=>listingRow(l,{hide:1})).join("")}</div>`:""}`}
 
 function editSearch(id){const s=SEARCHES.find(x=>x.id===id)||{active:1};
@@ -118,6 +128,7 @@ function editSearch(id){const s=SEARCHES.find(x=>x.id===id)||{active:1};
   <div class="grid2"><div><label>Precio mín.</label><input id="f_min_price" type="number" value="${s.min_price??""}"></div>
   <div><label>Precio máx.</label><input id="f_max_price" type="number" value="${s.max_price??""}"></div></div>
   <label>Distancia máx. (km, vacío = toda España)</label><input id="f_distance_km" type="number" value="${s.distance_km??""}">
+  <label>Envío</label><select id="f_shipping">${[["any","Cualquiera"],["yes","Solo con envío"],["no","Solo sin envío"]].map(([v,l])=>`<option value="${v}" ${(s.shipping||"any")===v?"selected":""}>${l}</option>`).join("")}</select>
   <label>El título debe contener (separado por comas)</label><input id="f_include_words" value="${esc(s.include_words)}" placeholder="g5b1">
   <label>Excluir si el título contiene</label><input id="f_exclude_words" value="${esc(s.exclude_words)}" placeholder="funda, solo caja, roto">
   <label>Avisarme de anuncios nuevos por debajo de (€)</label><input id="f_alert_below" type="number" value="${s.alert_below??""}">
@@ -126,7 +137,7 @@ function editSearch(id){const s=SEARCHES.find(x=>x.id===id)||{active:1};
   <div class="row" style="margin-top:12px"><button class="pri" onclick="saveSearch(${id||0})">Guardar</button>
   <button onclick="${id?`openSearch(${id})`:"go('searches')"}">Cancelar</button><span class="grow"></span>
   ${id?`<button style="color:var(--bad)" onclick="delSearch(${id})">Borrar</button>`:""}</div></div>`}
-async function saveSearch(id){const f=k=>$("#f_"+k).value;const b={name:f("name"),keywords:f("keywords"),min_price:f("min_price"),max_price:f("max_price"),distance_km:f("distance_km"),include_words:f("include_words"),exclude_words:f("exclude_words"),alert_below:f("alert_below"),extra_params:f("extra_params"),active:$("#f_active").checked};
+async function saveSearch(id){const f=k=>$("#f_"+k).value;const b={name:f("name"),keywords:f("keywords"),min_price:f("min_price"),max_price:f("max_price"),distance_km:f("distance_km"),include_words:f("include_words"),exclude_words:f("exclude_words"),alert_below:f("alert_below"),extra_params:f("extra_params"),shipping:f("shipping"),active:$("#f_active").checked};
   try{if(id){await api("searches/"+id,{method:"PUT",body:b});view=id}else{await api("searches",{method:"POST",body:b});view=null}render()}catch(e){alert(e.message)}}
 async function delSearch(id){if(!confirm("¿Borrar búsqueda?"))return;await api("searches/"+id,{method:"DELETE"});go("searches")}
 
@@ -151,7 +162,7 @@ async function addUrl(mine){const el=$(mine?"#myurl":"#wurl");const b=event.targ
 async function renderWatched(){const rows=await api("watched");
   $("#main").innerHTML=`<div class="card"><div class="mut">Marca con ★ cualquier anuncio de una búsqueda, o pega aquí su URL. Se comprueban en cada ciclo y te aviso si se reservan, bajan de precio o desaparecen.</div>
    <div class="row" style="margin-top:8px"><input id="wurl" placeholder="https://es.wallapop.com/item/..."><button class="pri" onclick="addUrl(false)">Seguir</button></div></div>
-   <div class="card">${rows.map(l=>listingRow(l,{gone:["sold","gone"].includes(l.status)})).join("")||'<div class="mut">Nada seguido todavía.</div>'}</div>`}
+   ${sortBar()}<div class="card">${sortL(rows).map(l=>listingRow(l,{gone:["sold","gone"].includes(l.status)})).join("")||'<div class="mut">Nada seguido todavía.</div>'}</div>`}
 
 async function renderEvents(){const ev=await api("events?limit=150");
   const L={price:"cambio de precio",reserved:"reservado",sold:"vendido",gone:"desaparecido",active:"disponible",reappeared:"reaparece"};

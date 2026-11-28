@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS searches (
   keywords TEXT NOT NULL,
   min_price REAL, max_price REAL, distance_km INTEGER,
   include_words TEXT DEFAULT '', exclude_words TEXT DEFAULT '',
-  extra_params TEXT DEFAULT '', alert_below REAL,
+  extra_params TEXT DEFAULT '', alert_below REAL, shipping TEXT DEFAULT 'any',
   active INTEGER DEFAULT 1,
   last_run_at REAL, last_count INTEGER, last_error TEXT,
   created_at REAL
@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS listings (
   first_seen REAL, last_seen REAL, status_changed_at REAL,
   first_price REAL,
   watched INTEGER DEFAULT 0, mine INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0,
-  my_search_id INTEGER
+  my_search_id INTEGER, shippable INTEGER, distance_km REAL
 );
 CREATE TABLE IF NOT EXISTS listing_search (
   listing_id TEXT, search_id INTEGER, first_seen REAL, last_seen REAL,
@@ -51,8 +51,23 @@ def connect(path):
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    _migrate(conn)
     conn.commit()
     return conn
+
+
+MIGRATIONS = {
+    "searches": {"shipping": "TEXT DEFAULT 'any'"},
+    "listings": {"shippable": "INTEGER", "distance_km": "REAL"},
+}
+
+
+def _migrate(conn):
+    for table, cols in MIGRATIONS.items():
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for col, typ in cols.items():
+            if col not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
 
 
 def norm(s):
@@ -69,6 +84,10 @@ def passes_filters(item, s):
     if any(w not in t for w in words(s["include_words"])):
         return False
     if any(w in t for w in words(s["exclude_words"])):
+        return False
+    ship = s.get("shipping") or "any"
+    if ship != "any" and item.get("shippable") is not None \
+            and item["shippable"] != (ship == "yes"):
         return False
     return True
 
@@ -87,7 +106,7 @@ def set_setting(c, k, v):
 
 # ---------- searches ----------
 SEARCH_FIELDS = ("name", "keywords", "min_price", "max_price", "distance_km",
-                 "include_words", "exclude_words", "extra_params", "alert_below", "active")
+                 "include_words", "exclude_words", "extra_params", "alert_below", "active", "shipping")
 
 
 def _clean_search(d):
@@ -102,6 +121,8 @@ def _clean_search(d):
             v = int(v) if v not in (None, "", 0, "0") else None
         elif f == "active":
             v = 1 if v else 0
+        elif f == "shipping":
+            v = v if v in ("any", "yes", "no") else "any"
         else:
             v = (v or "").strip()
         out[f] = v
@@ -175,6 +196,13 @@ def status_of(it):
     return "active"
 
 
+def _b(v):
+    return None if v is None else (1 if v else 0)
+
+
+SHIP_SQL = " AND (? = 'any' OR l.shippable IS NULL OR l.shippable = (? = 'yes'))"
+
+
 def upsert_listing(c, it, ts, mine=False):
     """Inserta/actualiza un anuncio. Devuelve (eventos, es_nuevo)."""
     row = c.execute("SELECT * FROM listings WHERE id=?", (it["id"],)).fetchone()
@@ -183,10 +211,11 @@ def upsert_listing(c, it, ts, mine=False):
     if row is None:
         c.execute(
             "INSERT INTO listings(id,title,price,currency,url,image,city,user_id,status,"
-            "first_seen,last_seen,status_changed_at,first_price,mine) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "first_seen,last_seen,status_changed_at,first_price,mine,shippable,distance_km) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (it["id"], it["title"], it["price"], it["currency"], it["url"], it["image"],
-             it["city"], it["user_id"], status, ts, ts, ts, it["price"], 1 if mine else 0))
+             it["city"], it["user_id"], status, ts, ts, ts, it["price"], 1 if mine else 0,
+             _b(it.get("shippable")), it.get("distance_km")))
         if it["price"] is not None:
             c.execute("INSERT INTO price_history VALUES(?,?,?)", (it["id"], it["price"], ts))
         evs.append(_event(c, it["id"], "new", None, it["price"], ts))
@@ -202,9 +231,11 @@ def upsert_listing(c, it, ts, mine=False):
     c.execute(
         "UPDATE listings SET title=?, price=COALESCE(?,price), url=COALESCE(?,url), "
         "image=COALESCE(?,image), city=COALESCE(?,city), user_id=COALESCE(?,user_id), "
-        "status=?, last_seen=?, status_changed_at=?, mine=MAX(mine,?) WHERE id=?",
+        "status=?, last_seen=?, status_changed_at=?, mine=MAX(mine,?), "
+        "shippable=COALESCE(?,shippable), distance_km=COALESCE(?,distance_km) WHERE id=?",
         (it["title"] or row["title"], it["price"], it["url"], it["image"], it["city"],
-         it["user_id"], status, ts, changed_at, 1 if mine else 0, it["id"]))
+         it["user_id"], status, ts, changed_at, 1 if mine else 0,
+         _b(it.get("shippable")), it.get("distance_km"), it["id"]))
     return evs, False
 
 
@@ -288,21 +319,23 @@ def active_listings(c, s):
     if not s.get("last_run_at"):
         return []
     q = ("SELECT l.* FROM listings l JOIN listing_search ls ON ls.listing_id=l.id "
-         "WHERE ls.search_id=? AND ls.last_seen>=? AND l.status IN ('active','reserved') "
-         "ORDER BY l.price")
-    return [dict(r) for r in c.execute(q, (s["id"], s["last_run_at"] - 1))]
+         "WHERE ls.search_id=? AND ls.last_seen>=? AND l.status IN ('active','reserved')"
+         + SHIP_SQL + " ORDER BY l.price")
+    sh = s.get("shipping") or "any"
+    return [dict(r) for r in c.execute(q, (s["id"], s["last_run_at"] - 1, sh, sh))]
 
 
-def disappeared_listings(c, sid, days=30):
+def disappeared_listings(c, s, days=30):
     q = ("SELECT l.* FROM listings l JOIN listing_search ls ON ls.listing_id=l.id "
-         "WHERE ls.search_id=? AND l.status IN ('sold','gone') AND l.status_changed_at>=? "
-         "ORDER BY l.status_changed_at DESC")
-    return [dict(r) for r in c.execute(q, (sid, time.time() - days * DAY))]
+         "WHERE ls.search_id=? AND l.status IN ('sold','gone') AND l.status_changed_at>=?"
+         + SHIP_SQL + " ORDER BY l.status_changed_at DESC")
+    sh = s.get("shipping") or "any"
+    return [dict(r) for r in c.execute(q, (s["id"], time.time() - days * DAY, sh, sh))]
 
 
 def search_stats(c, s, days=30):
     act = [l for l in active_listings(c, s) if not l["hidden"]]
-    gone = [l for l in disappeared_listings(c, s["id"], days) if not l["hidden"]]
+    gone = [l for l in disappeared_listings(c, s, days) if not l["hidden"]]
     prices_act = [l["price"] for l in act if l["price"] is not None and not l["mine"]]
     prices_gone = [l["price"] for l in gone if l["price"] is not None and not l["mine"]]
     dom = [(l["status_changed_at"] - l["first_seen"]) / DAY for l in gone

@@ -285,7 +285,7 @@ async def search_detail(req):
     days = int(req.query.get("days", 30))
     return J({"search": s, "stats": D.search_stats(CONN, s, days),
               "active": D.active_listings(CONN, s),
-              "disappeared": D.disappeared_listings(CONN, s["id"], days)})
+              "disappeared": D.disappeared_listings(CONN, s, days)})
 
 
 @routes.post("/api/listings/{lid}/{action}")

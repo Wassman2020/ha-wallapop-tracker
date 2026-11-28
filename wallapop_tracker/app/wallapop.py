@@ -7,6 +7,7 @@ respuesta cruda para poder ajustarlo.
 import asyncio
 import json
 import logging
+import math
 import random
 import re
 import time
@@ -107,6 +108,12 @@ def normalize(it):
     flags = it.get("flags") or {}
     loc = it.get("location") or {}
     gone = bool(flags.get("expired") or flags.get("banned") or flags.get("onhold"))
+    ship = it.get("shipping")
+    if isinstance(ship, dict) and ship:
+        shippable = ship.get("user_allows_shipping", ship.get("item_is_shippable"))
+    else:
+        shippable = _first(it.get("is_shippable"), it.get("shippable"),
+                           it.get("supports_shipping"), flags.get("shippable"))
     return {
         "id": str(iid),
         "title": _text(it.get("title")).strip(),
@@ -121,7 +128,18 @@ def normalize(it):
         "reserved": _flag(it, "reserved"),
         "sold": _flag(it, "sold"),
         "gone": gone,
+        "shippable": None if shippable is None else bool(shippable),
+        "lat": _first(loc.get("latitude"), loc.get("approximated_latitude")),
+        "lon": _first(loc.get("longitude"), loc.get("approximated_longitude")),
+        "distance_km": None,
     }
+
+
+def haversine_km(lat1, lon1, lat2, lon2):
+    r = math.radians
+    a = (math.sin(r(lat2 - lat1) / 2) ** 2
+         + math.cos(r(lat1)) * math.cos(r(lat2)) * math.sin(r(lon2 - lon1) / 2) ** 2)
+    return round(6371 * 2 * math.asin(math.sqrt(a)), 1)
 
 
 def _find_item_list(data):
@@ -176,6 +194,14 @@ class Client:
     async def __aexit__(self, *exc):
         await self.session.close()
 
+    def _dist(self, it):
+        if it and it.get("lat") is not None and it.get("lon") is not None:
+            try:
+                it["distance_km"] = haversine_km(self.lat, self.lon, float(it["lat"]), float(it["lon"]))
+            except (TypeError, ValueError):
+                pass
+        return it
+
     async def _get(self, url, params=None, as_json=True):
         if self.requests:
             await asyncio.sleep(random.uniform(*self.delay))
@@ -206,6 +232,8 @@ class Client:
             params["max_sale_price"] = s["max_price"]
         if s.get("distance_km"):
             params["distance_in_km"] = s["distance_km"]
+        if s.get("shipping") == "yes":
+            params["is_shippable"] = "true"
         if s.get("extra_params"):
             params.update(parse_qsl(s["extra_params"].lstrip("?&")))
         out, seen, nxt = [], set(), None
@@ -214,7 +242,7 @@ class Client:
             if nxt:
                 p["next_page"] = nxt
             data = await self._get(f"{API}/search", p)
-            batch = [normalize(x) for x in _find_item_list(data)]
+            batch = [self._dist(normalize(x)) for x in _find_item_list(data)]
             batch = [b for b in batch if b and b["id"] not in seen]
             seen.update(b["id"] for b in batch)
             out += batch
@@ -227,7 +255,7 @@ class Client:
         data = await self._get(f"{API}/items/{item_id}")
         if isinstance(data, dict) and "id" not in data:
             data = _first(data.get("data"), data.get("item"), data.get("content")) or data
-        it = normalize(data)
+        it = self._dist(normalize(data))
         if not it:
             raise RuntimeError("Respuesta de anuncio sin id")
         return it
@@ -237,7 +265,7 @@ class Client:
         for _ in range(max_pages):
             p = {"next_page": nxt} if nxt else None
             data = await self._get(f"{API}/users/{user_id}/items", p)
-            batch = [normalize(x) for x in _find_item_list(data)]
+            batch = [self._dist(normalize(x)) for x in _find_item_list(data)]
             out += [b for b in batch if b]
             nxt = _next_page(data)
             if not nxt or not batch:

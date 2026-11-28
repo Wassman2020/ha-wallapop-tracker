@@ -12,8 +12,9 @@ Registra precios, bajadas, reservas y qué anuncios desaparecen (vendidos o reti
 O súbelo a GitHub (`Wassman2020/ha-wallapop-tracker`) y añade el repositorio en la Tienda.
 
 ## Uso
-- **Búsquedas**: palabras clave + filtros. Cada ciclo guarda los anuncios activos; cuando uno deja de aparecer se consulta individualmente para saber si está reservado, vendido o ha desaparecido.
+- **Búsquedas**: palabras clave + filtros (precio, distancia, palabras, envío: cualquiera / solo con envío / solo sin envío). Cada ciclo guarda los anuncios activos; cuando uno deja de aparecer se consulta individualmente para saber si está reservado, vendido o ha desaparecido.
 - **Precio alineado**: rango entre el percentil 25 y la mediana de los anuncios desaparecidos en los últimos 30 días (o de los activos si aún hay pocos datos).
+- **Ordenar** las listas por precio (↑/↓), distancia al centro configurado o más recientes. Los anuncios con envío llevan la etiqueta 📦.
 - **✕** en un anuncio lo excluye de las estadísticas (accesorios, chollos raros, etc.).
 - **Mis anuncios**: pega la URL de uno de tus anuncios; se detecta tu usuario y se cargan todos.
 - **Seguidos (★)**: te notifica en HA si se reservan, bajan de precio o desaparecen.
