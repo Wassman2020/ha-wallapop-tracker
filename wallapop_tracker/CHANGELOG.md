@@ -1,3 +1,7 @@
+## 0.4.0
+- Búsquedas sugeridas: cada anuncio tuyo sin búsqueda propone una (palabras clave, modelo y envío como el tuyo) para añadirla con un toque.
+- Nueva pestaña "Precio objetivo": precio recomendado, rango razonable y precio para vender rápido, comparando solo con anuncios con el mismo envío que el tuyo.
+
 ## 0.3.2
 - Ordena la búsqueda por relevancia (como la web) en vez de por más recientes, que mezclaba anuncios sin relación.
 

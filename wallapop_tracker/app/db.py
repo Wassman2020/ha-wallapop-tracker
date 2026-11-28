@@ -421,3 +421,81 @@ def auto_assign(c):
                 c.execute("UPDATE listings SET my_search_id=? WHERE id=?", (s["id"], r["id"]))
                 break
     c.commit()
+
+
+# ---------- búsquedas sugeridas y precio objetivo ----------
+import re as _re
+
+STOP = set("""vendo venta vende se nuevo nueva nuevos nuevas como perfecto perfecta estado precinto
+precintado precintada con sin de del la el los las y en para por a un una oferta urge envio
+gratis impecable original libre caja completo completa usado usada muy buen bueno buena poco uso
+mas color negro blanco ocasion regalo garantia factura""".split())
+
+
+def suggest_keywords(title):
+    toks = [t for t in _re.findall(r"[a-z0-9]+", norm(title)) if t not in STOP and len(t) > 1]
+    model = next((t for t in toks if _re.search(r"[a-z]", t) and _re.search(r"\d", t)), "")
+    return " ".join(toks[:4]), model
+
+
+def suggestions(c):
+    out, seen = [], set()
+    for r in c.execute("SELECT * FROM listings WHERE mine=1 AND my_search_id IS NULL "
+                       "AND status IN ('active','reserved') ORDER BY title").fetchall():
+        kw, model = suggest_keywords(r["title"])
+        if not kw or kw in seen:
+            continue
+        seen.add(kw)
+        out.append({"listing_id": r["id"], "title": r["title"], "price": r["price"],
+                    "image": r["image"], "keywords": kw, "include_words": model,
+                    "shipping": "any" if r["shippable"] is None else ("yes" if r["shippable"] else "no")})
+    return out
+
+
+def target_price(c, l, s, days=30):
+    """Precio recomendado para mi anuncio frente a anuncios comparables
+    (misma búsqueda y mismo envío que el mío)."""
+    ship = l.get("shippable")
+    same = (lambda x: True) if ship is None else (lambda x: x["shippable"] is None or x["shippable"] == ship)
+    act = [x for x in active_listings(c, {**s, "shipping": "any"})
+           if not x["hidden"] and not x["mine"] and x["price"] is not None and same(x)]
+    gone = [x for x in disappeared_listings(c, {**s, "shipping": "any"}, days)
+            if not x["hidden"] and not x["mine"] and x["price"] is not None and same(x)]
+    a, g = _summary([x["price"] for x in act]), _summary([x["price"] for x in gone])
+    dom = [(x["status_changed_at"] - x["first_seen"]) / DAY for x in gone
+           if x["first_seen"] and x["status_changed_at"]]
+    if g["n"] >= 3:
+        target, low, high = g["median"], g["p25"], g["p75"]
+        fast = min(g["p25"], a["p25"]) if a["n"] >= 3 else g["p25"]
+        basis = "gone"
+    elif a["n"] >= 3:
+        target, low, high, fast = a["p25"], a["p25"], a["median"], a["min"]
+        basis = "active"
+    elif a["n"] or g["n"]:
+        vals = [x["price"] for x in act + gone]
+        target = round(statistics.median(vals), 2)
+        low, high, fast = min(vals), max(vals), min(vals)
+        basis = "few"
+    else:
+        return {"basis": "none", "active": a, "gone": g, "shippable": ship}
+    res = {"target": round(target), "low": low, "high": high, "fast": round(fast),
+           "basis": basis, "active": a, "gone": g, "shippable": ship,
+           "days_on_market": round(statistics.median(dom), 1) if dom else None,
+           "cheaper_active": sum(1 for x in act if l["price"] is not None and x["price"] < l["price"])}
+    if l.get("price") is not None:
+        res["diff"] = round(l["price"] - res["target"], 2)
+        res["diff_pct"] = round(100 * res["diff"] / res["target"]) if res["target"] else None
+    return res
+
+
+def targets(c):
+    srch = {s["id"]: s for s in searches(c)}
+    out = []
+    for r in c.execute("SELECT * FROM listings WHERE mine=1 AND status IN ('active','reserved') "
+                       "ORDER BY title").fetchall():
+        r = dict(r)
+        s = srch.get(r["my_search_id"])
+        r["search_name"] = s["name"] if s else None
+        r["target"] = target_price(c, r, s) if s else None
+        out.append(r)
+    return out

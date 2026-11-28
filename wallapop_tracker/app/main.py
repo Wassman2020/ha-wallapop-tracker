@@ -263,11 +263,26 @@ async def list_searches(_):
 
 @routes.post("/api/searches")
 async def new_search(req):
+    body = await req.json()
     try:
-        sid = D.create_search(CONN, await req.json())
+        sid = D.create_search(CONN, body)
     except ValueError as e:
         return J({"error": str(e)}, 400)
+    if body.get("listing_id"):
+        D.assign_search(CONN, body["listing_id"], sid)
+    D.auto_assign(CONN)
+    RUN_NOW.set()
     return J({"id": sid})
+
+
+@routes.get("/api/suggestions")
+async def get_suggestions(_):
+    return J(D.suggestions(CONN))
+
+
+@routes.get("/api/targets")
+async def get_targets(_):
+    return J(D.targets(CONN))
 
 
 @routes.put("/api/searches/{sid}")

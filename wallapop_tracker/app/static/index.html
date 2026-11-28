@@ -48,7 +48,7 @@ pre{white-space:pre-wrap;word-break:break-all;font-size:11px;background:var(--bg
 </header>
 <main id="main"></main>
 <script>
-const TABS=[["searches","Búsquedas"],["mine","Mis anuncios"],["watched","Seguidos"],["events","Actividad"],["settings","Ajustes"]];
+const TABS=[["searches","Búsquedas"],["mine","Mis anuncios"],["target","Precio objetivo"],["watched","Seguidos"],["events","Actividad"],["settings","Ajustes"]];
 let tab="searches", view=null, SEARCHES=[];
 let SORT=(()=>{try{return localStorage.getItem("wt_sort")||"price_asc"}catch(e){return"price_asc"}})();
 const SORTS={price_asc:"Precio ↑",price_desc:"Precio ↓",distance:"Distancia",recent:"Más recientes"};
@@ -71,7 +71,7 @@ function renderNav(){$("#nav").innerHTML=TABS.map(([k,l])=>`<button class="${k==
 function go(t){tab=t;view=null;render()}
 async function render(){renderNav();const m=$("#main");try{
   if(view) return await renderSearch(view);
-  ({searches:renderSearches,mine:renderMine,watched:renderWatched,events:renderEvents,settings:renderSettings})[tab]()
+  ({searches:renderSearches,mine:renderMine,target:renderTarget,watched:renderWatched,events:renderEvents,settings:renderSettings})[tab]()
 }catch(e){m.innerHTML=`<div class="card">Error: ${esc(e.message)}</div>`}}
 
 async function refreshState(){try{const s=await api("state");
@@ -125,7 +125,8 @@ async function renderSearch(id){const d=await api("searches/"+id);const s=d.sear
    <div class="grow"><div class="t"><a href="${esc(l.url)}" target="_blank" style="color:inherit">${esc(l.title)}</a></div><div class="mut">${esc(l.reason)}</div></div><div class="price">${eur(l.price)}</div></div>`).join("")}</details>`:""}
   ${hid.length?`<h2>Excluidos de estadísticas (${hid.length})</h2><div class="card">${hid.map(l=>listingRow(l,{hide:1})).join("")}</div>`:""}`}
 
-function editSearch(id){const s=SEARCHES.find(x=>x.id===id)||{active:1};
+let PREFILL=null;
+function editSearch(id,pre){PREFILL=pre||null;const s=SEARCHES.find(x=>x.id===id)||{active:1,shipping:"any",...(pre||{})};
   $("#main").innerHTML=`<div class="card"><h3>${id?"Editar":"Nueva"} búsqueda</h3>
   <label>Nombre</label><input id="f_name" value="${esc(s.name)}">
   <label>Palabras clave (como en Wallapop)</label><input id="f_keywords" value="${esc(s.keywords)}">
@@ -139,15 +140,21 @@ function editSearch(id){const s=SEARCHES.find(x=>x.id===id)||{active:1};
   <label>Parámetros extra de la API (avanzado)</label><input id="f_extra_params" value="${esc(s.extra_params)}" placeholder="condition=as_good_as_new">
   <label><input type="checkbox" id="f_active" ${s.active?"checked":""} style="width:auto"> Activa</label>
   <div class="row" style="margin-top:12px"><button class="pri" onclick="saveSearch(${id||0})">Guardar</button>
-  <button onclick="${id?`openSearch(${id})`:"go('searches')"}">Cancelar</button><span class="grow"></span>
+  <button onclick="${id?`openSearch(${id})`:(pre?`go('${pre.back||"mine"}')`:"go('searches')")}">Cancelar</button><span class="grow"></span>
   ${id?`<button style="color:var(--bad)" onclick="delSearch(${id})">Borrar</button>`:""}</div></div>`}
 async function saveSearch(id){const f=k=>$("#f_"+k).value;const b={name:f("name"),keywords:f("keywords"),min_price:f("min_price"),max_price:f("max_price"),distance_km:f("distance_km"),include_words:f("include_words"),exclude_words:f("exclude_words"),alert_below:f("alert_below"),extra_params:f("extra_params"),shipping:f("shipping"),active:$("#f_active").checked};
-  try{if(id){await api("searches/"+id,{method:"PUT",body:b});view=id}else{await api("searches",{method:"POST",body:b});view=null}render()}catch(e){alert(e.message)}}
+  if(!id&&PREFILL&&PREFILL.listing_id)b.listing_id=PREFILL.listing_id;
+  try{if(id){await api("searches/"+id,{method:"PUT",body:b});view=id}else{await api("searches",{method:"POST",body:b});view=null;if(PREFILL){tab=PREFILL.back||tab}}PREFILL=null;render()}catch(e){alert(e.message)}}
 async function delSearch(id){if(!confirm("¿Borrar búsqueda?"))return;await api("searches/"+id,{method:"DELETE"});go("searches")}
 
-async function renderMine(){const [rows,st,ss]=await Promise.all([api("mine"),api("state"),api("searches")]);SEARCHES=ss;
+let SUGG=[];
+const suggBlock=(back)=>SUGG.length?`<h2>Búsquedas sugeridas (${SUGG.length})</h2><div class="mut" style="margin-bottom:6px">Productos tuyos que aún no tienen búsqueda para compararlos.</div><div class="card">${SUGG.map((g,i)=>`<div class="item">${g.image?`<img src="${esc(g.image)}" loading="lazy" referrerpolicy="no-referrer">`:"<img>"}
+   <div class="grow"><div class="t">${esc(g.title)}</div><div class="mut">Buscar "${esc(g.keywords)}"${g.include_words?` · debe contener ${esc(g.include_words)}`:""}${SHIPL[g.shipping]?` · ${SHIPL[g.shipping]}`:""}</div></div>
+   <button class="sm pri" onclick="addSugg(${i},'${back}')">Añadir</button></div>`).join("")}</div>`:"";
+function addSugg(i,back){const g=SUGG[i];editSearch(0,{name:g.title.slice(0,60),keywords:g.keywords,include_words:g.include_words,shipping:g.shipping,listing_id:g.listing_id,back})}
+async function renderMine(){const [rows,st,ss,sg]=await Promise.all([api("mine"),api("state"),api("searches"),api("suggestions")]);SEARCHES=ss;SUGG=sg;
   let h=`<div class="card"><h3>Mis anuncios</h3>${st.my_user_id?`<div class="mut">Usuario: ${esc(st.my_user_id)}</div>`:`<div class="mut">Pega la URL de uno de tus anuncios y se cargarán todos los tuyos.</div>`}
-   <div class="row" style="margin-top:8px"><input id="myurl" placeholder="https://es.wallapop.com/item/..."><button class="pri" onclick="addUrl(true)">Añadir</button></div></div>`;
+   <div class="row" style="margin-top:8px"><input id="myurl" placeholder="https://es.wallapop.com/item/..."><button class="pri" onclick="addUrl(true)">Añadir</button></div></div>`+suggBlock("mine");
   h+=rows.map(l=>{const m=l.market;let pos="";
     if(m&&m.active.n){const lo=Math.min(m.active.min,l.price??m.active.min),hi=Math.max(m.active.max,l.price??m.active.max),W=v=>((v-lo)/(hi-lo||1)*100).toFixed(1);
       const verdict=l.percentile==null?"":l.percentile<=25?"🟢 Más barato que la mayoría":l.percentile<=60?"🟡 En la zona media":"🔴 Más caro que la mayoría";
@@ -162,6 +169,27 @@ async function renderMine(){const [rows,st,ss]=await Promise.all([api("mine"),ap
 async function assign(id,sid){await api(`listings/${id}/assign`,{method:"POST",body:{search_id:sid?+sid:null}});render()}
 async function addUrl(mine){const el=$(mine?"#myurl":"#wurl");const b=event.target;b.disabled=true;b.textContent="…";
   try{await api("watch_url",{method:"POST",body:{url:el.value.trim(),mine}});render()}catch(e){alert(e.message);b.disabled=false;b.textContent="Añadir"}}
+
+async function renderTarget(){const [rows,ss,sg]=await Promise.all([api("targets"),api("searches"),api("suggestions")]);SEARCHES=ss;SUGG=sg;
+  const BASIS={gone:"anuncios iguales que ya han desaparecido (vendidos o retirados)",active:"anuncios iguales todavía en venta (aún hay pocos desaparecidos)",few:"muy pocos anuncios comparables: tómalo como orientación"};
+  let h=`<div class="card mut">Precio recomendado para cada anuncio tuyo, comparando solo con anuncios de su búsqueda <b>con el mismo envío que el tuyo</b> (📦 con envío o 🤝 solo en persona).</div>`;
+  if(!rows.length)h+=`<div class="empty">Añade tus anuncios en la pestaña <b>Mis anuncios</b>.</div>`;
+  h+=rows.map(l=>{const t=l.target;const shipTxt=l.shippable==null?"envío desconocido":l.shippable?"📦 con envío":"🤝 sin envío";
+    let body;
+    if(!l.search_name) body=`<div class="mut" style="margin-top:6px">Sin búsqueda asociada. Añádela desde las sugerencias de abajo o asígnala en <i>Mis anuncios</i>.</div>`;
+    else if(!t||t.basis==="none") body=`<div class="mut" style="margin-top:6px">Aún no hay anuncios comparables ${shipTxt} en "${esc(l.search_name)}". Espera a la próxima comprobación.</div>`;
+    else{const d=t.diff,verdict=d==null?"":Math.abs(t.diff_pct)<=5?"🟢 Tu precio está alineado":d>0?`🔴 Estás ${eur(d)} (${t.diff_pct}%) por encima`:`🟡 Estás ${eur(-d)} (${-t.diff_pct}%) por debajo: podrías pedir más`;
+      body=`<div class="row" style="margin-top:8px;align-items:flex-end"><div class="grow"><div class="mut">Precio objetivo</div><div class="big">${eur(t.target)}</div></div>
+        <div style="text-align:right"><div class="mut">Tu precio</div><div class="big" style="font-weight:500">${eur(l.price)}</div></div></div>
+        <div style="margin-top:4px">${verdict}</div>
+        <div class="stats"><div class="stat"><span class="mut">Rango razonable</span><b style="font-size:14px">${eur(t.low)} – ${eur(t.high)}</b></div>
+        <div class="stat"><span class="mut">Vender rápido</span><b>${eur(t.fast)}</b></div>
+        <div class="stat"><span class="mut">Comparables</span><b style="font-size:14px">${t.active.n} activos · ${t.gone.n} desap.</b></div>
+        <div class="stat"><span class="mut">Más baratos que tú</span><b>${t.cheaper_active}</b></div>
+        ${t.days_on_market!=null?`<div class="stat"><span class="mut">Días hasta desaparecer</span><b>${t.days_on_market}</b></div>`:""}</div>
+        <div class="mut" style="margin-top:6px">Basado en ${BASIS[t.basis]}, ${shipTxt}, en "${esc(l.search_name)}".</div>`}
+    return `<div class="card">${listingRow(l)}${body}</div>`}).join("");
+  $("#main").innerHTML=h+suggBlock("target")}
 
 async function renderWatched(){const rows=await api("watched");
   $("#main").innerHTML=`<div class="card"><div class="mut">Marca con ★ cualquier anuncio de una búsqueda, o pega aquí su URL. Se comprueban en cada ciclo y te aviso si se reservan, bajan de precio o desaparecen.</div>

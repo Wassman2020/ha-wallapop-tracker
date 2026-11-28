@@ -17,6 +17,8 @@ O súbelo a GitHub (`Wassman2020/ha-wallapop-tracker`) y añade el repositorio e
 - **Ordenar** las listas por precio (↑/↓), distancia al centro configurado o más recientes. Los anuncios con envío llevan la etiqueta 📦.
 - **✕** en un anuncio lo excluye de las estadísticas (accesorios, chollos raros, etc.).
 - **Mis anuncios**: pega la URL de uno de tus anuncios; se detecta tu usuario y se cargan todos.
+- **Búsquedas sugeridas**: en Mis anuncios, cada producto tuyo sin búsqueda propone una lista para añadir.
+- **Precio objetivo**: precio recomendado por anuncio tuyo, frente a anuncios comparables con el mismo envío (con envío / solo en persona).
 - **Seguidos (★)**: te notifica en HA si se reservan, bajan de precio o desaparecen.
 
 ## Aviso
