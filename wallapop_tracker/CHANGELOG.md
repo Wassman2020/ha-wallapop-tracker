@@ -1,3 +1,6 @@
+## 0.5.1
+- Mis anuncios y Precio objetivo comparan por defecto con anuncios con el mismo envío que el tuyo, lo indican explícitamente y tienen selector "Mismo envío que el mío / Todos".
+
 ## 0.5.0
 - Nueva pestaña "Similares": para productos sin coincidencia exacta (ropa, tallas, lotes) lanza búsquedas más amplias a partir del título, puntúa los resultados por parecido (más peso a tallas, edades y modelos) y estima un precio. Por anuncio propio (mismo envío que el tuyo) o por texto libre.
 

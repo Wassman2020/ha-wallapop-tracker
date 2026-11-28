@@ -282,8 +282,8 @@ async def get_suggestions(_):
 
 
 @routes.get("/api/targets")
-async def get_targets(_):
-    return J(D.targets(CONN))
+async def get_targets(req):
+    return J(D.targets(CONN, req.query.get("cmp", "same") != "all"))
 
 
 @routes.put("/api/searches/{sid}")
@@ -335,8 +335,8 @@ async def get_watched(_):
 
 
 @routes.get("/api/mine")
-async def get_mine(_):
-    return J(D.mine(CONN))
+async def get_mine(req):
+    return J(D.mine(CONN, req.query.get("cmp", "same") != "all"))
 
 
 @routes.get("/api/events")

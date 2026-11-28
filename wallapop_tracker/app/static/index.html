@@ -58,6 +58,10 @@ const sortL=(arr,recentKey="first_seen")=>[...arr].sort((a,b)=>{const n=v=>v==nu
 function setSort(v){SORT=v;try{localStorage.setItem("wt_sort",v)}catch(e){};render()}
 const sortBar=()=>`<div class="sortbar"><span class="mut">Ordenar</span><select onchange="setSort(this.value)">${Object.entries(SORTS).map(([k,l])=>`<option value="${k}" ${k===SORT?"selected":""}>${l}</option>`).join("")}</select></div>`;
 const SHIPL={any:"",yes:"solo con envío",no:"solo sin envío"};
+let CMP=(()=>{try{return localStorage.getItem("wt_cmp")||"same"}catch(e){return"same"}})();
+function setCmp(v){CMP=v;try{localStorage.setItem("wt_cmp",v)}catch(e){};render()}
+const cmpBar=()=>`<div class="sortbar"><span class="mut">Comparar con</span><select onchange="setCmp(this.value)"><option value="same" ${CMP==="same"?"selected":""}>Mismo envío que el mío</option><option value="all" ${CMP==="all"?"selected":""}>Todos (con y sin envío)</option></select></div>`;
+const CMPTXT={yes:"📦 con envío, como el tuyo",no:"🤝 sin envío, como el tuyo",any:"todos (con y sin envío)"};
 const $=s=>document.querySelector(s);
 const api=async(p,o={})=>{const r=await fetch("api/"+p,{headers:{"Content-Type":"application/json"},...o,body:o.body?JSON.stringify(o.body):undefined});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j};
 const eur=v=>v==null?"–":(Math.round(v*100)/100).toLocaleString("es-ES")+" €";
@@ -152,15 +156,16 @@ const suggBlock=(back)=>SUGG.length?`<h2>Búsquedas sugeridas (${SUGG.length})</
    <div class="grow"><div class="t">${esc(g.title)}</div><div class="mut">Buscar "${esc(g.keywords)}"${g.include_words?` · debe contener ${esc(g.include_words)}`:""}${SHIPL[g.shipping]?` · ${SHIPL[g.shipping]}`:""}</div></div>
    <button class="sm pri" onclick="addSugg(${i},'${back}')">Añadir</button></div>`).join("")}</div>`:"";
 function addSugg(i,back){const g=SUGG[i];editSearch(0,{name:g.title.slice(0,60),keywords:g.keywords,include_words:g.include_words,shipping:g.shipping,listing_id:g.listing_id,back})}
-async function renderMine(){const [rows,st,ss,sg]=await Promise.all([api("mine"),api("state"),api("searches"),api("suggestions")]);SEARCHES=ss;SUGG=sg;
+async function renderMine(){const [rows,st,ss,sg]=await Promise.all([api("mine?cmp="+CMP),api("state"),api("searches"),api("suggestions")]);SEARCHES=ss;SUGG=sg;
   let h=`<div class="card"><h3>Mis anuncios</h3>${st.my_user_id?`<div class="mut">Usuario: ${esc(st.my_user_id)}</div>`:`<div class="mut">Pega la URL de uno de tus anuncios y se cargarán todos los tuyos.</div>`}
-   <div class="row" style="margin-top:8px"><input id="myurl" placeholder="https://es.wallapop.com/item/..."><button class="pri" onclick="addUrl(true)">Añadir</button></div></div>`+suggBlock("mine");
+   <div class="row" style="margin-top:8px"><input id="myurl" placeholder="https://es.wallapop.com/item/..."><button class="pri" onclick="addUrl(true)">Añadir</button></div></div>`+suggBlock("mine")+(rows.length?cmpBar():"");
   h+=rows.map(l=>{const m=l.market;let pos="";
     if(m&&m.active.n){const lo=Math.min(m.active.min,l.price??m.active.min),hi=Math.max(m.active.max,l.price??m.active.max),W=v=>((v-lo)/(hi-lo||1)*100).toFixed(1);
       const verdict=l.percentile==null?"":l.percentile<=25?"🟢 Más barato que la mayoría":l.percentile<=60?"🟡 En la zona media":"🔴 Más caro que la mayoría";
       pos=`<div class="bar"><div class="rng" style="left:${W(m.active.p25)}%;width:${W(m.active.p75)-W(m.active.p25)}%"></div><div class="me" style="left:${W(l.price)}%"></div></div>
       <div class="mut">${eur(lo)} · rango habitual ${eur(m.active.p25)}–${eur(m.active.p75)} · ${eur(hi)}</div>
-      <div style="margin-top:6px">${verdict} — el ${l.percentile}% de los ${m.active.n} activos está más barato que el tuyo.</div>
+      <div class="mut" style="margin-top:6px">Comparando con anuncios ${CMPTXT[l.compare]}</div>
+      <div style="margin-top:4px">${verdict} — ${l.cheaper} de ${l.compared} activos (${l.percentile}%) están más baratos que el tuyo.</div>
       ${m.recommended?`<div class="rec">💡 Precio alineado: <b>${eur(m.recommended.low)} – ${eur(m.recommended.high)}</b></div>`:""}`}
     return `<div class="card">${listingRow(l)}
      <label>Comparar con la búsqueda</label><select onchange="assign('${l.id}',this.value)"><option value="">— elegir —</option>${SEARCHES.map(s=>`<option value="${s.id}" ${s.id===l.my_search_id?"selected":""}>${esc(s.name)}</option>`).join("")}</select>
@@ -170,14 +175,14 @@ async function assign(id,sid){await api(`listings/${id}/assign`,{method:"POST",b
 async function addUrl(mine){const el=$(mine?"#myurl":"#wurl");const b=event.target;b.disabled=true;b.textContent="…";
   try{await api("watch_url",{method:"POST",body:{url:el.value.trim(),mine}});render()}catch(e){alert(e.message);b.disabled=false;b.textContent="Añadir"}}
 
-async function renderTarget(){const [rows,ss,sg]=await Promise.all([api("targets"),api("searches"),api("suggestions")]);SEARCHES=ss;SUGG=sg;
+async function renderTarget(){const [rows,ss,sg]=await Promise.all([api("targets?cmp="+CMP),api("searches"),api("suggestions")]);SEARCHES=ss;SUGG=sg;
   const BASIS={gone:"anuncios iguales que ya han desaparecido (vendidos o retirados)",active:"anuncios iguales todavía en venta (aún hay pocos desaparecidos)",few:"muy pocos anuncios comparables: tómalo como orientación"};
-  let h=`<div class="card mut">Precio recomendado para cada anuncio tuyo, comparando solo con anuncios de su búsqueda <b>con el mismo envío que el tuyo</b> (📦 con envío o 🤝 solo en persona).</div>`;
+  let h=`<div class="card mut">Precio recomendado para cada anuncio tuyo frente a los anuncios de su búsqueda.</div>`+cmpBar();
   if(!rows.length)h+=`<div class="empty">Añade tus anuncios en la pestaña <b>Mis anuncios</b>.</div>`;
   h+=rows.map(l=>{const t=l.target;const shipTxt=l.shippable==null?"envío desconocido":l.shippable?"📦 con envío":"🤝 sin envío";
     let body;
     if(!l.search_name) body=`<div class="mut" style="margin-top:6px">Sin búsqueda asociada. Añádela desde las sugerencias de abajo o asígnala en <i>Mis anuncios</i>.</div>`;
-    else if(!t||t.basis==="none") body=`<div class="mut" style="margin-top:6px">Aún no hay anuncios comparables ${shipTxt} en "${esc(l.search_name)}". Espera a la próxima comprobación.</div>`;
+    else if(!t||t.basis==="none") body=`<div class="mut" style="margin-top:6px">Aún no hay anuncios comparables (${CMPTXT[t?.compare||"any"]}) en "${esc(l.search_name)}". Espera a la próxima comprobación.</div>`;
     else{const d=t.diff,verdict=d==null?"":Math.abs(t.diff_pct)<=5?"🟢 Tu precio está alineado":d>0?`🔴 Estás ${eur(d)} (${t.diff_pct}%) por encima`:`🟡 Estás ${eur(-d)} (${-t.diff_pct}%) por debajo: podrías pedir más`;
       body=`<div class="row" style="margin-top:8px;align-items:flex-end"><div class="grow"><div class="mut">Precio objetivo</div><div class="big">${eur(t.target)}</div></div>
         <div style="text-align:right"><div class="mut">Tu precio</div><div class="big" style="font-weight:500">${eur(l.price)}</div></div></div>
@@ -187,7 +192,7 @@ async function renderTarget(){const [rows,ss,sg]=await Promise.all([api("targets
         <div class="stat"><span class="mut">Comparables</span><b style="font-size:14px">${t.active.n} activos · ${t.gone.n} desap.</b></div>
         <div class="stat"><span class="mut">Más baratos que tú</span><b>${t.cheaper_active}</b></div>
         ${t.days_on_market!=null?`<div class="stat"><span class="mut">Días hasta desaparecer</span><b>${t.days_on_market}</b></div>`:""}</div>
-        <div class="mut" style="margin-top:6px">Basado en ${BASIS[t.basis]}, ${shipTxt}, en "${esc(l.search_name)}".</div>`}
+        <div class="mut" style="margin-top:6px">Basado en ${BASIS[t.basis]}; comparando con ${CMPTXT[t.compare]}, en "${esc(l.search_name)}".</div>`}
     return `<div class="card">${listingRow(l)}${body}</div>`}).join("");
   $("#main").innerHTML=h+suggBlock("target")}
 

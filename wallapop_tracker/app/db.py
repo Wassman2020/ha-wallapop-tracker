@@ -379,17 +379,28 @@ def percentile_in(price, prices):
     return round(100 * cheaper / len(prices))
 
 
-def mine(c):
+def compare_mode(r, same):
+    """'yes'/'no' = solo anuncios con/sin envío como el mío; 'any' = todos."""
+    if not same or r.get("shippable") is None:
+        return "any"
+    return "yes" if r["shippable"] else "no"
+
+
+def mine(c, same=True):
     rows = [dict(r) for r in c.execute(
         "SELECT * FROM listings WHERE mine=1 ORDER BY status, title")]
     srch = {s["id"]: s for s in searches(c)}
     for r in rows:
         s = srch.get(r["my_search_id"])
         if s:
-            act = [l["price"] for l in active_listings(c, s)
+            s2 = {**s, "shipping": compare_mode(r, same)}
+            act = [l["price"] for l in active_listings(c, s2)
                    if not l["hidden"] and not l["mine"] and l["price"] is not None]
-            r["market"] = search_stats(c, s)
+            r["market"] = search_stats(c, s2)
             r["percentile"] = percentile_in(r["price"], act)
+            r["cheaper"] = sum(1 for p in act if r["price"] is not None and p < r["price"])
+            r["compared"] = len(act)
+            r["compare"] = s2["shipping"]
             r["search_name"] = s["name"]
     return rows
 
@@ -453,10 +464,10 @@ def suggestions(c):
     return out
 
 
-def target_price(c, l, s, days=30):
+def target_price(c, l, s, days=30, same=True):
     """Precio recomendado para mi anuncio frente a anuncios comparables
-    (misma búsqueda y mismo envío que el mío)."""
-    ship = l.get("shippable")
+    (misma búsqueda y, si same, mismo envío que el mío)."""
+    ship = l.get("shippable") if same else None
     same = (lambda x: True) if ship is None else (lambda x: x["shippable"] is None or x["shippable"] == ship)
     act = [x for x in active_listings(c, {**s, "shipping": "any"})
            if not x["hidden"] and not x["mine"] and x["price"] is not None and same(x)]
@@ -478,9 +489,11 @@ def target_price(c, l, s, days=30):
         low, high, fast = min(vals), max(vals), min(vals)
         basis = "few"
     else:
-        return {"basis": "none", "active": a, "gone": g, "shippable": ship}
+        return {"basis": "none", "active": a, "gone": g, "shippable": ship,
+                "compare": "any" if ship is None else ("yes" if ship else "no")}
     res = {"target": round(target), "low": low, "high": high, "fast": round(fast),
            "basis": basis, "active": a, "gone": g, "shippable": ship,
+           "compare": "any" if ship is None else ("yes" if ship else "no"),
            "days_on_market": round(statistics.median(dom), 1) if dom else None,
            "cheaper_active": sum(1 for x in act if l["price"] is not None and x["price"] < l["price"])}
     if l.get("price") is not None:
@@ -489,7 +502,7 @@ def target_price(c, l, s, days=30):
     return res
 
 
-def targets(c):
+def targets(c, same=True):
     srch = {s["id"]: s for s in searches(c)}
     out = []
     for r in c.execute("SELECT * FROM listings WHERE mine=1 AND status IN ('active','reserved') "
@@ -497,7 +510,7 @@ def targets(c):
         r = dict(r)
         s = srch.get(r["my_search_id"])
         r["search_name"] = s["name"] if s else None
-        r["target"] = target_price(c, r, s) if s else None
+        r["target"] = target_price(c, r, s, same=same) if s else None
         out.append(r)
     return out
 
