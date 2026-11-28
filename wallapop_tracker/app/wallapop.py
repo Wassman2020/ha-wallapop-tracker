@@ -41,6 +41,10 @@ class RateLimited(Exception):
     pass
 
 
+class BadRequest(Exception):
+    pass
+
+
 DIAG = deque(maxlen=25)  # últimas peticiones, para el panel de diagnóstico
 
 
@@ -185,6 +189,7 @@ class Client:
         self.delay = delay
         self.session = None
         self.requests = 0
+        self.last_headers = {}
 
     async def __aenter__(self):
         self.session = aiohttp.ClientSession(headers=HEADERS,
@@ -208,24 +213,25 @@ class Client:
         self.requests += 1
         async with self.session.get(url, params=params) as r:
             text = await r.text()
+            self.last_headers = r.headers
             DIAG.appendleft({"ts": time.time(), "url": str(r.url), "status": r.status,
                              "body": text[:3000]})
             if r.status in (404, 410):
                 raise NotFound(url)
             if r.status in (403, 429):
                 raise RateLimited(f"HTTP {r.status}")
+            if r.status in (400, 422):
+                raise BadRequest(f"HTTP {r.status}: {text[:200]}")
             if r.status >= 400:
                 raise RuntimeError(f"HTTP {r.status}: {text[:200]}")
             return json.loads(text) if as_json else text
 
     async def search(self, s, max_pages=3):
-        params = {
-            "keywords": s["keywords"],
-            "latitude": self.lat,
-            "longitude": self.lon,
-            "order_by": "newest",
-            "source": "search_box",
-        }
+        # Como la web en "Sin ubicación": toda España. Solo se manda la
+        # ubicación si la búsqueda tiene distancia máxima.
+        params = {"keywords": s["keywords"], "order_by": "newest", "source": "search_box"}
+        if s.get("distance_km"):
+            params.update(latitude=self.lat, longitude=self.lon)
         if s.get("min_price") is not None:
             params["min_sale_price"] = s["min_price"]
         if s.get("max_price") is not None:
@@ -241,12 +247,20 @@ class Client:
             p = dict(params)
             if nxt:
                 p["next_page"] = nxt
-            data = await self._get(f"{API}/search", p)
+            try:
+                data = await self._get(f"{API}/search", p)
+            except BadRequest:
+                if "latitude" in p:
+                    raise
+                # la API exige ubicación: reintenta con el centro configurado
+                params.update(latitude=self.lat, longitude=self.lon)
+                p.update(latitude=self.lat, longitude=self.lon)
+                data = await self._get(f"{API}/search", p)
             batch = [self._dist(normalize(x)) for x in _find_item_list(data)]
             batch = [b for b in batch if b and b["id"] not in seen]
             seen.update(b["id"] for b in batch)
             out += batch
-            nxt = _next_page(data)
+            nxt = _next_page(data) or self.last_headers.get("X-NextPage")
             if not nxt or not batch:
                 break
         return out

@@ -1,3 +1,7 @@
+## 0.3.1
+- Busca en toda España por defecto (como la web en "Sin ubicación"); la ubicación solo se usa si la búsqueda tiene distancia máxima.
+- Sigue la paginación también por la cabecera X-NextPage.
+
 ## 0.3.0
 - "Debe contener" busca en título y descripción, ignorando espacios y guiones (G5-B1 = G5B1).
 - Lista de anuncios descartados por filtros, con el motivo, en cada búsqueda.
