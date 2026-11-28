@@ -1,3 +1,6 @@
+## 0.3.2
+- Ordena la búsqueda por relevancia (como la web) en vez de por más recientes, que mezclaba anuncios sin relación.
+
 ## 0.3.1
 - Busca en toda España por defecto (como la web en "Sin ubicación"); la ubicación solo se usa si la búsqueda tiene distancia máxima.
 - Sigue la paginación también por la cabecera X-NextPage.

@@ -229,7 +229,7 @@ class Client:
     async def search(self, s, max_pages=3):
         # Como la web en "Sin ubicación": toda España. Solo se manda la
         # ubicación si la búsqueda tiene distancia máxima.
-        params = {"keywords": s["keywords"], "order_by": "newest", "source": "search_box"}
+        params = {"keywords": s["keywords"], "order_by": "most_relevance", "source": "search_box"}
         if s.get("distance_km"):
             params.update(latitude=self.lat, longitude=self.lon)
         if s.get("min_price") is not None:
