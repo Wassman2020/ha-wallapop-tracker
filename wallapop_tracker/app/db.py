@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS runs (
   requests INTEGER, message TEXT
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS similar_cache (listing_id TEXT PRIMARY KEY, ts REAL, data TEXT);
 CREATE INDEX IF NOT EXISTS ix_ls_search ON listing_search(search_id);
 CREATE INDEX IF NOT EXISTS ix_ev_ts ON events(ts);
 CREATE INDEX IF NOT EXISTS ix_ph ON price_history(listing_id);
@@ -499,3 +500,16 @@ def targets(c):
         r["target"] = target_price(c, r, s) if s else None
         out.append(r)
     return out
+
+
+def save_similar(c, lid, ts, data):
+    import json
+    c.execute("INSERT INTO similar_cache VALUES(?,?,?) ON CONFLICT(listing_id) "
+              "DO UPDATE SET ts=excluded.ts, data=excluded.data", (lid, ts, json.dumps(data)))
+    c.commit()
+
+
+def similar_cache(c):
+    import json
+    return {r["listing_id"]: {**json.loads(r["data"]), "ts": r["ts"]}
+            for r in c.execute("SELECT * FROM similar_cache")}

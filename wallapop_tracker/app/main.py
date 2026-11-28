@@ -10,6 +10,7 @@ import aiohttp
 from aiohttp import web
 
 import db as D
+import similar as SIM
 from wallapop import DIAG, Client, NotFound, RateLimited
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -382,6 +383,46 @@ async def settings(req):
     if "my_user_id" in body:
         D.set_setting(CONN, "my_user_id", (body["my_user_id"] or "").strip())
     return J({"ok": True})
+
+
+SIM_LOCK = asyncio.Lock()
+
+
+@routes.post("/api/similar")
+async def run_similar(req):
+    """Busca similares a uno de mis anuncios (listing_id) o a un texto libre."""
+    body = await req.json()
+    lid, text = body.get("listing_id"), (body.get("text") or "").strip()
+    shippable = None
+    if lid:
+        l = D.get_listing(CONN, lid)
+        if not l:
+            return J({"error": "Anuncio no encontrado"}, 404)
+        text = l["title"]
+        if body.get("same_shipping", True) and l["shippable"] is not None:
+            shippable = bool(l["shippable"])
+    elif body.get("shipping") in ("yes", "no"):
+        shippable = body["shipping"] == "yes"
+    if len(text) < 3:
+        return J({"error": "Escribe algo más concreto"}, 400)
+    if SIM_LOCK.locked():
+        return J({"error": "Ya hay una búsqueda de similares en marcha"}, 409)
+    async with SIM_LOCK:
+        mine_ids = {r["id"] for r in CONN.execute("SELECT id FROM listings WHERE mine=1")}
+        try:
+            async with Client(OPT["latitude"], OPT["longitude"]) as c:
+                res = await SIM.find_similar(c, text, exclude_ids=mine_ids, shippable=shippable)
+        except Exception as e:  # noqa: BLE001
+            return J({"error": f"Wallapop: {e}"}, 502)
+    res["ts"] = time.time()
+    if lid:
+        D.save_similar(CONN, lid, res["ts"], res)
+    return J(res)
+
+
+@routes.get("/api/similar")
+async def get_similar(_):
+    return J(D.similar_cache(CONN))
 
 
 @routes.get("/api/diag")

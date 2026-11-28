@@ -48,7 +48,7 @@ pre{white-space:pre-wrap;word-break:break-all;font-size:11px;background:var(--bg
 </header>
 <main id="main"></main>
 <script>
-const TABS=[["searches","Búsquedas"],["mine","Mis anuncios"],["target","Precio objetivo"],["watched","Seguidos"],["events","Actividad"],["settings","Ajustes"]];
+const TABS=[["searches","Búsquedas"],["mine","Mis anuncios"],["target","Precio objetivo"],["similar","Similares"],["watched","Seguidos"],["events","Actividad"],["settings","Ajustes"]];
 let tab="searches", view=null, SEARCHES=[];
 let SORT=(()=>{try{return localStorage.getItem("wt_sort")||"price_asc"}catch(e){return"price_asc"}})();
 const SORTS={price_asc:"Precio ↑",price_desc:"Precio ↓",distance:"Distancia",recent:"Más recientes"};
@@ -71,7 +71,7 @@ function renderNav(){$("#nav").innerHTML=TABS.map(([k,l])=>`<button class="${k==
 function go(t){tab=t;view=null;render()}
 async function render(){renderNav();const m=$("#main");try{
   if(view) return await renderSearch(view);
-  ({searches:renderSearches,mine:renderMine,target:renderTarget,watched:renderWatched,events:renderEvents,settings:renderSettings})[tab]()
+  ({searches:renderSearches,mine:renderMine,target:renderTarget,similar:renderSimilar,watched:renderWatched,events:renderEvents,settings:renderSettings})[tab]()
 }catch(e){m.innerHTML=`<div class="card">Error: ${esc(e.message)}</div>`}}
 
 async function refreshState(){try{const s=await api("state");
@@ -190,6 +190,28 @@ async function renderTarget(){const [rows,ss,sg]=await Promise.all([api("targets
         <div class="mut" style="margin-top:6px">Basado en ${BASIS[t.basis]}, ${shipTxt}, en "${esc(l.search_name)}".</div>`}
     return `<div class="card">${listingRow(l)}${body}</div>`}).join("");
   $("#main").innerHTML=h+suggBlock("target")}
+
+let SIMFREE=null;
+function simBlock(r){if(!r)return"";const e=r.estimate;
+  return `${e?`<div class="rec">💡 Precio estimado por similares: <b>${eur(e.estimate)}</b> <span class="mut">(rango ${eur(e.low)} – ${eur(e.high)}, ${e.n_top} muy parecidos de ${r.n})</span></div>`:`<div class="mut" style="margin-top:6px">No encontré anuncios suficientemente parecidos.</div>`}
+   <div class="mut" style="margin-top:4px">Consultas: ${r.queries.map(q=>`"${esc(q)}"`).join(" · ")}${r.shippable!=null?` · solo ${r.shippable?"con":"sin"} envío`:""} · ${ago(r.ts)}</div>
+   ${r.results.length?`<details style="margin-top:6px"><summary class="mut">Ver ${r.results.length} similares</summary>${r.results.map(l=>`<div class="item">${l.image?`<img src="${esc(l.image)}" loading="lazy" referrerpolicy="no-referrer">`:"<img>"}
+     <div class="grow"><div class="t"><a href="${esc(l.url)}" target="_blank" style="color:inherit">${esc(l.title)}</a>${l.shippable?'<span class="tag ship">📦</span>':""}</div>
+     <div class="mut">Parecido ${Math.round(l.score*100)}%${l.distance_km!=null?` · ${Math.round(l.distance_km)} km`:""}${l.reserved?" · reservado":""}</div></div><div class="price">${eur(l.price)}</div></div>`).join("")}</details>`:""}`}
+async function simRun(btn,body){btn.disabled=true;const o=btn.textContent;btn.textContent="Buscando… (~20 s)";
+  try{const r=await api("similar",{method:"POST",body});if(!body.listing_id)SIMFREE=r;render()}catch(e){alert(e.message);btn.disabled=false;btn.textContent=o}}
+async function renderSimilar(){const [rows,cache]=await Promise.all([api("mine"),api("similar")]);
+  let h=`<div class="card"><div class="mut">Para productos que no se encuentran con una búsqueda exacta (ropa, tallas, lotes…): lanza varias búsquedas más amplias a partir del título y puntúa los resultados por parecido, dando más peso a tallas, edades y modelos.</div>
+   <label>Buscar similares a un texto</label><input id="simtxt" placeholder="Conjunto nieve Descente esquí niño 6-7 años" value="${esc(SIMFREE?.text||"")}">
+   <div class="row" style="margin-top:8px"><select id="simship" style="width:auto"><option value="any">Con o sin envío</option><option value="yes">Solo con envío</option><option value="no">Solo sin envío</option></select>
+   <button class="pri" onclick="simRun(this,{text:$('#simtxt').value,shipping:$('#simship').value})">Buscar</button></div>${simBlock(SIMFREE)}</div>`;
+  const act=rows.filter(l=>["active","reserved"].includes(l.status));
+  if(act.length)h+=`<h2>Mis anuncios</h2>`+act.map(l=>`<div class="card">${listingRow(l)}
+    <div class="row" style="margin-top:6px"><span class="grow mut">${l.shippable==null?"":l.shippable?"Compara con anuncios 📦 con envío":"Compara con anuncios sin envío"}</span>
+    <button class="sm ${cache[l.id]?"":"pri"}" onclick="simRun(this,{listing_id:'${l.id}'})">${cache[l.id]?"↻ Actualizar":"Buscar similares"}</button></div>
+    ${simBlock(cache[l.id])}${cache[l.id]?.estimate&&l.price?`<div style="margin-top:4px">${(()=>{const d=l.price-cache[l.id].estimate.estimate,p=Math.round(100*d/cache[l.id].estimate.estimate);return Math.abs(p)<=5?"🟢 Tu precio está alineado":d>0?`🔴 Estás ${eur(d)} (${p}%) por encima`:`🟡 Estás ${eur(-d)} (${-p}%) por debajo`})()}</div>`:""}</div>`).join("");
+  else h+=`<div class="empty">Añade tus anuncios en <b>Mis anuncios</b> para buscar similares de cada uno.</div>`;
+  $("#main").innerHTML=h}
 
 async function renderWatched(){const rows=await api("watched");
   $("#main").innerHTML=`<div class="card"><div class="mut">Marca con ★ cualquier anuncio de una búsqueda, o pega aquí su URL. Se comprueban en cada ciclo y te aviso si se reservan, bajan de precio o desaparecen.</div>

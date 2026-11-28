@@ -1,3 +1,6 @@
+## 0.5.0
+- Nueva pestaña "Similares": para productos sin coincidencia exacta (ropa, tallas, lotes) lanza búsquedas más amplias a partir del título, puntúa los resultados por parecido (más peso a tallas, edades y modelos) y estima un precio. Por anuncio propio (mismo envío que el tuyo) o por texto libre.
+
 ## 0.4.0
 - Búsquedas sugeridas: cada anuncio tuyo sin búsqueda propone una (palabras clave, modelo y envío como el tuyo) para añadirla con un toque.
 - Nueva pestaña "Precio objetivo": precio recomendado, rango razonable y precio para vender rápido, comparando solo con anuncios con el mismo envío que el tuyo.

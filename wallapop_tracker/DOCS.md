@@ -19,6 +19,7 @@ O súbelo a GitHub (`Wassman2020/ha-wallapop-tracker`) y añade el repositorio e
 - **Mis anuncios**: pega la URL de uno de tus anuncios; se detecta tu usuario y se cargan todos.
 - **Búsquedas sugeridas**: en Mis anuncios, cada producto tuyo sin búsqueda propone una lista para añadir.
 - **Precio objetivo**: precio recomendado por anuncio tuyo, frente a anuncios comparables con el mismo envío (con envío / solo en persona).
+- **Similares**: para productos que no se encuentran con búsqueda exacta, busca anuncios parecidos por contexto y estima un precio.
 - **Seguidos (★)**: te notifica en HA si se reservan, bajan de precio o desaparecen.
 
 ## Aviso
