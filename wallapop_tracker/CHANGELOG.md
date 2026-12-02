@@ -1,3 +1,7 @@
+## 0.6.3
+- La versión se muestra correctamente junto al título (salía "dev").
+- El token de Home Assistant para notificaciones se lee también del entorno de s6 si no llega como variable.
+
 ## 0.6.2
 - El panel ya no se guarda en caché (la app de HA mostraba una versión antigua tras actualizar). Versión visible junto al título.
 - Los anuncios que dejan de salir en la búsqueda pero siguen activos se vuelven a consultar como mucho cada 12 h, en vez de en cada ciclo.

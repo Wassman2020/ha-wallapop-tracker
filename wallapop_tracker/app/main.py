@@ -60,8 +60,23 @@ if not D.searches(CONN) and not D.get_setting(CONN, "seeded"):
 
 
 # ---------------- notificaciones ----------------
+def supervisor_token():
+    """El token puede no llegar como variable de entorno (s6 la limpia);
+    en ese caso está en el entorno del contenedor que guarda s6."""
+    tok = os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HASSIO_TOKEN")
+    if tok:
+        return tok
+    for p in ("/run/s6/container_environment/SUPERVISOR_TOKEN",
+              "/var/run/s6/container_environment/SUPERVISOR_TOKEN"):
+        try:
+            return Path(p).read_text().strip()
+        except OSError:
+            pass
+    return None
+
+
 async def notify(title, message, url=None):
-    token = os.environ.get("SUPERVISOR_TOKEN")
+    token = supervisor_token()
     if not token:
         log.info("NOTIFY %s: %s", title, message)
         return
@@ -250,7 +265,14 @@ def J(data, status=200):
 
 
 NOCACHE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache"}
-VERSION = os.environ.get("ADDON_VERSION", "dev")
+def _version():
+    try:
+        return (Path(__file__).parent / "VERSION").read_text().strip() or "dev"
+    except OSError:
+        return "dev"
+
+
+VERSION = _version()
 
 
 @routes.get("/")
@@ -269,7 +291,7 @@ async def no_cache_api(request, handler):
 
 @routes.get("/api/state")
 async def state(_):
-    return J({**STATE, "version": VERSION, "interval_minutes": OPT["interval_minutes"],
+    return J({**STATE, "version": VERSION, "ha_api": bool(supervisor_token()), "interval_minutes": OPT["interval_minutes"],
               "my_user_id": OPT.get("my_user_id") or D.get_setting(CONN, "my_user_id"),
               "notify_service": OPT.get("notify_service")})
 
