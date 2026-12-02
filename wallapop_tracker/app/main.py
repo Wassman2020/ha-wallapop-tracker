@@ -197,14 +197,12 @@ async def run_cycle():
                         it = await c.item(lid)
                         e, _ = D.upsert_listing(CONN, it, ts)
                         evs += e
-                        if D.status_of(it) in D.ACTIVE:
-                            # sigue en venta aunque no salga en la búsqueda: cuenta como activo
-                            CONN.execute("UPDATE listing_search SET last_seen=? WHERE listing_id=?",
-                                         (ts, lid))
+                        D.checked(CONN, lid, ts)
                     except NotFound:
                         # Si tu perfil lo acaba de listar, no lo damos por desaparecido
                         if lid not in updated:
                             evs += D.set_gone(CONN, lid, ts)
+                        D.checked(CONN, lid, ts)
                     except RateLimited as e:
                         msgs.append(f"Limitado al comprobar anuncios ({e})")
                         break
@@ -251,14 +249,27 @@ def J(data, status=200):
     return web.json_response(data, status=status)
 
 
+NOCACHE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache"}
+VERSION = os.environ.get("ADDON_VERSION", "dev")
+
+
 @routes.get("/")
 async def index(_):
-    return web.FileResponse(STATIC / "index.html")
+    html = (STATIC / "index.html").read_text(encoding="utf-8").replace("__VERSION__", VERSION)
+    return web.Response(text=html, content_type="text/html", headers=NOCACHE)
+
+
+@web.middleware
+async def no_cache_api(request, handler):
+    resp = await handler(request)
+    if request.path.startswith("/api/"):
+        resp.headers.update(NOCACHE)
+    return resp
 
 
 @routes.get("/api/state")
 async def state(_):
-    return J({**STATE, "interval_minutes": OPT["interval_minutes"],
+    return J({**STATE, "version": VERSION, "interval_minutes": OPT["interval_minutes"],
               "my_user_id": OPT.get("my_user_id") or D.get_setting(CONN, "my_user_id"),
               "notify_service": OPT.get("notify_service")})
 
@@ -500,7 +511,7 @@ async def on_startup(app):
 
 
 def main():
-    app = web.Application()
+    app = web.Application(middlewares=[no_cache_api])
     app.add_routes(routes)
     app.on_startup.append(on_startup)
     web.run_app(app, host="0.0.0.0", port=int(os.environ.get("PORT", 8099)))

@@ -59,7 +59,8 @@ def connect(path):
 
 MIGRATIONS = {
     "searches": {"shipping": "TEXT DEFAULT 'any'"},
-    "listings": {"shippable": "INTEGER", "distance_km": "REAL", "manual_sold": "INTEGER DEFAULT 0"},
+    "listings": {"shippable": "INTEGER", "distance_km": "REAL", "manual_sold": "INTEGER DEFAULT 0",
+                 "last_checked": "REAL"},
 }
 
 
@@ -290,11 +291,21 @@ def link(c, lid, sid, ts):
               "DO UPDATE SET last_seen=excluded.last_seen", (lid, sid, ts, ts))
 
 
+RECHECK_H = 12
+
+
 def missing_for_search(c, sid, before):
+    """Anuncios que han dejado de salir en la búsqueda. Se consultan una vez al
+    salir; si siguen activos, no se vuelven a consultar hasta pasadas 12 h."""
     q = ("SELECT l.id FROM listings l JOIN listing_search ls ON ls.listing_id=l.id "
          "WHERE ls.search_id=? AND ls.last_seen<? AND l.status IN ('active','reserved') "
-         "AND l.last_seen<?")
-    return [r["id"] for r in c.execute(q, (sid, before, before))]
+         "AND l.last_seen<? AND (l.last_checked IS NULL OR l.last_checked<ls.last_seen "
+         "OR l.last_checked<?)")
+    return [r["id"] for r in c.execute(q, (sid, before, before, before - RECHECK_H * 3600))]
+
+
+def checked(c, lid, ts):
+    c.execute("UPDATE listings SET last_checked=? WHERE id=?", (ts, lid))
 
 
 def missing_mine(c, before):
@@ -357,10 +368,12 @@ def active_listings(c, s):
     if not s.get("last_run_at"):
         return []
     q = ("SELECT l.* FROM listings l JOIN listing_search ls ON ls.listing_id=l.id "
-         "WHERE ls.search_id=? AND ls.last_seen>=? AND l.status IN ('active','reserved')"
+         "WHERE ls.search_id=? AND l.status IN ('active','reserved') AND (ls.last_seen>=? "
+         "OR (l.last_checked>=? AND l.last_checked>=ls.last_seen))"
          + SHIP_SQL + " ORDER BY l.price")
     sh = s.get("shipping") or "any"
-    return [dict(r) for r in c.execute(q, (s["id"], s["last_run_at"] - 1, sh, sh))]
+    window = time.time() - (RECHECK_H + 1) * 3600
+    return [dict(r) for r in c.execute(q, (s["id"], s["last_run_at"] - 1, window, sh, sh))]
 
 
 def disappeared_listings(c, s, days=30):
