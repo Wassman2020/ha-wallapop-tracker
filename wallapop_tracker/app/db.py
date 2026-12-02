@@ -59,7 +59,7 @@ def connect(path):
 
 MIGRATIONS = {
     "searches": {"shipping": "TEXT DEFAULT 'any'"},
-    "listings": {"shippable": "INTEGER", "distance_km": "REAL"},
+    "listings": {"shippable": "INTEGER", "distance_km": "REAL", "manual_sold": "INTEGER DEFAULT 0"},
 }
 
 
@@ -238,6 +238,8 @@ def upsert_listing(c, it, ts, mine=False):
         c.execute("INSERT INTO price_history VALUES(?,?,?)", (it["id"], it["price"], ts))
         evs.append(_event(c, it["id"], "price", row["price"], it["price"], ts))
     changed_at = row["status_changed_at"]
+    if row["manual_sold"] and status in ACTIVE:
+        status = "sold"  # lo marcaste tú como vendido: no lo reactivamos
     if row["status"] != status:
         typ = "reappeared" if row["status"] in ("sold", "gone") and status in ACTIVE else status
         evs.append(_event(c, it["id"], typ, row["status"], status, ts))
@@ -253,14 +255,26 @@ def upsert_listing(c, it, ts, mine=False):
     return evs, False
 
 
-def mark_sold(c, lid, ts):
+def mark_sold(c, lid, ts, sold=True):
     row = c.execute("SELECT status, status_changed_at FROM listings WHERE id=?", (lid,)).fetchone()
-    if not row or row["status"] == "sold":
+    if not row:
         return
-    when = row["status_changed_at"] if row["status"] == "gone" else ts
-    c.execute("UPDATE listings SET status='sold', status_changed_at=? WHERE id=?", (when, lid))
-    _event(c, lid, "sold", row["status"], "sold", ts)
+    if sold:
+        when = row["status_changed_at"] if row["status"] in ("gone", "sold") else ts
+        c.execute("UPDATE listings SET status='sold', manual_sold=1, status_changed_at=? WHERE id=?",
+                  (when, lid))
+        if row["status"] != "sold":
+            _event(c, lid, "sold", row["status"], "sold", ts)
+    else:  # deshacer
+        c.execute("UPDATE listings SET status='active', manual_sold=0, status_changed_at=? WHERE id=?",
+                  (ts, lid))
+        _event(c, lid, "active", row["status"], "active", ts)
     c.commit()
+
+
+def mine_active(c):
+    return [r["id"] for r in c.execute(
+        "SELECT id FROM listings WHERE mine=1 AND status IN ('active','reserved') AND manual_sold=0")]
 
 
 def set_gone(c, lid, ts):

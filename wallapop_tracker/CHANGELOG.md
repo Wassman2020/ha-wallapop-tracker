@@ -1,3 +1,8 @@
+## 0.6.1
+- Tus anuncios activos se comprueban uno a uno en cada ciclo (el perfil puede seguir mostrando como activo algo ya vendido).
+- Detección de vendido/reservado más amplia (flags, sold.flag, is_sold, status "SOLD"...).
+- Botón "✓ Lo he vendido" en cada anuncio tuyo activo; se respeta aunque Wallapop lo siga mostrando, y se puede deshacer (↺) en Vendidos.
+
 ## 0.6.0
 - Mis anuncios vendidos o desaparecidos salen de la lista principal y pasan a la sección "Vendidos" (precio, días en venta, total vendido).
 - Tus ventas confirmadas cuentan como dato en la búsqueda asignada (mediana de desaparecidos, precio alineado y precio objetivo).

@@ -89,12 +89,28 @@ def _image(it):
                   urls.get("original"), img.get("small"), img.get("medium"))
 
 
+STATUS_WORDS = {
+    "sold": ("sold", "vendido", "vendida"),
+    "reserved": ("reserved", "reservado", "reservada"),
+}
+
+
 def _flag(it, name):
+    """Busca la marca en todas las formas que usa Wallapop: flags.sold,
+    sold.flag, sold:true, is_sold, status/state:'SOLD'..."""
     v = it.get(name)
     if isinstance(v, dict):
         v = v.get("flag")
     flags = it.get("flags") or {}
-    return bool(v or flags.get(name))
+    if v or flags.get(name) or it.get(f"is_{name}") or it.get(f"is{name.capitalize()}"):
+        return True
+    for k in ("status", "state", "item_status", "itemStatus", "sale_status"):
+        st = it.get(k)
+        if isinstance(st, dict):
+            st = st.get("name") or st.get("value") or st.get("id")
+        if isinstance(st, str) and st.lower() in STATUS_WORDS[name]:
+            return True
+    return False
 
 
 def normalize(it):

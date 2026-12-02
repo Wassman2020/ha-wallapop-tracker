@@ -1,5 +1,5 @@
 name: Wallapop Tracker
-version: "0.6.0"
+version: "0.6.1"
 slug: wallapop_tracker
 description: Sigue precios en Wallapop y detecta qué anuncios se venden o desaparecen
 url: https://github.com/Wassman2020/ha-wallapop-tracker

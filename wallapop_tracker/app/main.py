@@ -156,6 +156,7 @@ async def run_cycle():
                     msgs.append(f"{s['name']}: {len(kept)} de {len(items)} resultados")
 
                 # 2) Mis anuncios
+                mine_check = []
                 uid = (OPT.get("my_user_id") or D.get_setting(CONN, "my_user_id") or "").strip()
                 if uid:
                     STATE["progress"] = "Revisando mis anuncios"
@@ -172,15 +173,22 @@ async def run_cycle():
                     except Exception as e:  # noqa: BLE001
                         msgs.append(f"Mis anuncios: error {e}")
                     to_check += D.missing_mine(CONN, start)
+                    # Tus anuncios se comprueban uno a uno en cada ciclo: la lista del
+                    # perfil puede seguir mostrando como activo algo ya vendido.
+                    mine_check = D.mine_active(CONN)[:40]
 
                 # 3) Comprobar uno a uno los que faltan + seguidos
                 priority = D.watched_to_check(CONN, start)
                 queue, seen = [], set()
+                for lid in mine_check:
+                    if lid not in seen:
+                        seen.add(lid)
+                        queue.append(lid)
                 for lid in priority + to_check:
                     if lid not in seen and lid not in updated:
                         seen.add(lid)
                         queue.append(lid)
-                budget = OPT["max_detail_checks"]
+                budget = OPT["max_detail_checks"] + len(mine_check)
                 checked = 0
                 for lid in queue[:budget]:
                     STATE["progress"] = f"Comprobando anuncios ({checked + 1}/{min(len(queue), budget)})"
@@ -194,7 +202,9 @@ async def run_cycle():
                             CONN.execute("UPDATE listing_search SET last_seen=? WHERE listing_id=?",
                                          (ts, lid))
                     except NotFound:
-                        evs += D.set_gone(CONN, lid, ts)
+                        # Si tu perfil lo acaba de listar, no lo damos por desaparecido
+                        if lid not in updated:
+                            evs += D.set_gone(CONN, lid, ts)
                     except RateLimited as e:
                         msgs.append(f"Limitado al comprobar anuncios ({e})")
                         break
@@ -317,7 +327,7 @@ async def listing_action(req):
     if action in ("watched", "hidden"):
         D.set_flag(CONN, lid, action, body.get("value", True))
     elif action == "sold":
-        D.mark_sold(CONN, lid, time.time())
+        D.mark_sold(CONN, lid, time.time(), body.get("value", True))
     elif action == "assign":
         D.assign_search(CONN, lid, body.get("search_id"))
     else:

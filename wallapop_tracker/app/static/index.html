@@ -169,6 +169,7 @@ async function renderMine(){let [rows,st,ss,sg]=await Promise.all([api("mine?cmp
       <div style="margin-top:4px">${verdict} — ${l.cheaper} de ${l.compared} activos (${l.percentile}%) están más baratos que el tuyo.</div>
       ${m.recommended?`<div class="rec">💡 Precio alineado: <b>${eur(m.recommended.low)} – ${eur(m.recommended.high)}</b></div>`:""}`}
     return `<div class="card">${listingRow(l)}
+     <div class="row" style="justify-content:flex-end;margin-top:4px"><button class="sm" onclick="markSold('${l.id}')">✓ Lo he vendido</button></div>
      <label>Comparar con la búsqueda</label><select onchange="assign('${l.id}',this.value)"><option value="">— elegir —</option>${SEARCHES.map(s=>`<option value="${s.id}" ${s.id===l.my_search_id?"selected":""}>${esc(s.name)}</option>`).join("")}</select>
      ${pos}</div>`}).join("")||"";
   if(done.length){const sold=done.filter(l=>l.status==="sold"),tot=sold.reduce((a,l)=>a+(l.price||0),0);
@@ -177,9 +178,9 @@ async function renderMine(){let [rows,st,ss,sg]=await Promise.all([api("mine?cmp
     <div class="card">${[...done].sort((a,b)=>(b.status_changed_at||0)-(a.status_changed_at||0)).map(l=>`<div class="item">${l.image?`<img src="${esc(l.image)}" loading="lazy" referrerpolicy="no-referrer">`:"<img>"}
       <div class="grow"><div class="t">${esc(l.title)}${tag(l.status)}</div>
       <div class="mut">${l.status==="sold"?"Vendido":"Desapareció"} ${ago(l.status_changed_at)} · ${days(l.first_seen,l.status_changed_at)} en venta${l.first_price&&l.price&&l.first_price!==l.price?` · empezó en ${eur(l.first_price)}`:""}${l.search_name?` · ${esc(l.search_name)}`:""}</div></div>
-      <div class="price">${eur(l.price)}</div>${l.status==="gone"?`<button class="sm" onclick="markSold('${l.id}')">Lo vendí</button>`:""}</div>`).join("")}</div>`}
+      <div class="price">${eur(l.price)}</div>${l.status==="gone"?`<button class="sm" onclick="markSold('${l.id}')">Lo vendí</button>`:l.manual_sold?`<button class="sm" title="Deshacer" onclick="markSold('${l.id}',false)">↺</button>`:""}</div>`).join("")}</div>`}
   $("#main").innerHTML=h}
-async function markSold(id){await api(`listings/${id}/sold`,{method:"POST",body:{}});render()}
+async function markSold(id,v=true){await api(`listings/${id}/sold`,{method:"POST",body:{value:v}});render()}
 async function assign(id,sid){await api(`listings/${id}/assign`,{method:"POST",body:{search_id:sid?+sid:null}});render()}
 async function addUrl(mine){const el=$(mine?"#myurl":"#wurl");const b=event.target;b.disabled=true;b.textContent="…";
   try{await api("watch_url",{method:"POST",body:{url:el.value.trim(),mine}});render()}catch(e){alert(e.message);b.disabled=false;b.textContent="Añadir"}}
