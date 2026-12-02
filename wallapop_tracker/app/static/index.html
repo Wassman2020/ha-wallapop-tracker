@@ -156,9 +156,10 @@ const suggBlock=(back)=>SUGG.length?`<h2>Búsquedas sugeridas (${SUGG.length})</
    <div class="grow"><div class="t">${esc(g.title)}</div><div class="mut">Buscar "${esc(g.keywords)}"${g.include_words?` · debe contener ${esc(g.include_words)}`:""}${SHIPL[g.shipping]?` · ${SHIPL[g.shipping]}`:""}</div></div>
    <button class="sm pri" onclick="addSugg(${i},'${back}')">Añadir</button></div>`).join("")}</div>`:"";
 function addSugg(i,back){const g=SUGG[i];editSearch(0,{name:g.title.slice(0,60),keywords:g.keywords,include_words:g.include_words,shipping:g.shipping,listing_id:g.listing_id,back})}
-async function renderMine(){const [rows,st,ss,sg]=await Promise.all([api("mine?cmp="+CMP),api("state"),api("searches"),api("suggestions")]);SEARCHES=ss;SUGG=sg;
+async function renderMine(){let [rows,st,ss,sg]=await Promise.all([api("mine?cmp="+CMP),api("state"),api("searches"),api("suggestions")]);SEARCHES=ss;SUGG=sg;
   let h=`<div class="card"><h3>Mis anuncios</h3>${st.my_user_id?`<div class="mut">Usuario: ${esc(st.my_user_id)}</div>`:`<div class="mut">Pega la URL de uno de tus anuncios y se cargarán todos los tuyos.</div>`}
    <div class="row" style="margin-top:8px"><input id="myurl" placeholder="https://es.wallapop.com/item/..."><button class="pri" onclick="addUrl(true)">Añadir</button></div></div>`+suggBlock("mine")+(rows.length?cmpBar():"");
+  const done=rows.filter(l=>["sold","gone"].includes(l.status));rows=rows.filter(l=>!["sold","gone"].includes(l.status));
   h+=rows.map(l=>{const m=l.market;let pos="";
     if(m&&m.active.n){const lo=Math.min(m.active.min,l.price??m.active.min),hi=Math.max(m.active.max,l.price??m.active.max),W=v=>((v-lo)/(hi-lo||1)*100).toFixed(1);
       const verdict=l.percentile==null?"":l.percentile<=25?"🟢 Más barato que la mayoría":l.percentile<=60?"🟡 En la zona media":"🔴 Más caro que la mayoría";
@@ -170,7 +171,15 @@ async function renderMine(){const [rows,st,ss,sg]=await Promise.all([api("mine?c
     return `<div class="card">${listingRow(l)}
      <label>Comparar con la búsqueda</label><select onchange="assign('${l.id}',this.value)"><option value="">— elegir —</option>${SEARCHES.map(s=>`<option value="${s.id}" ${s.id===l.my_search_id?"selected":""}>${esc(s.name)}</option>`).join("")}</select>
      ${pos}</div>`}).join("")||"";
+  if(done.length){const sold=done.filter(l=>l.status==="sold"),tot=sold.reduce((a,l)=>a+(l.price||0),0);
+    h+=`<h2>Vendidos (${sold.length})${done.length>sold.length?` · desaparecidos (${done.length-sold.length})`:""}</h2>
+    <div class="mut" style="margin-bottom:6px">${sold.length?`${eur(tot)} en total. `:""}Tus ventas cuentan como dato en la búsqueda que tengan asignada. Si uno desapareció sin marcarse como vendido, pulsa <b>Lo vendí</b> para que cuente.</div>
+    <div class="card">${[...done].sort((a,b)=>(b.status_changed_at||0)-(a.status_changed_at||0)).map(l=>`<div class="item">${l.image?`<img src="${esc(l.image)}" loading="lazy" referrerpolicy="no-referrer">`:"<img>"}
+      <div class="grow"><div class="t">${esc(l.title)}${tag(l.status)}</div>
+      <div class="mut">${l.status==="sold"?"Vendido":"Desapareció"} ${ago(l.status_changed_at)} · ${days(l.first_seen,l.status_changed_at)} en venta${l.first_price&&l.price&&l.first_price!==l.price?` · empezó en ${eur(l.first_price)}`:""}${l.search_name?` · ${esc(l.search_name)}`:""}</div></div>
+      <div class="price">${eur(l.price)}</div>${l.status==="gone"?`<button class="sm" onclick="markSold('${l.id}')">Lo vendí</button>`:""}</div>`).join("")}</div>`}
   $("#main").innerHTML=h}
+async function markSold(id){await api(`listings/${id}/sold`,{method:"POST",body:{}});render()}
 async function assign(id,sid){await api(`listings/${id}/assign`,{method:"POST",body:{search_id:sid?+sid:null}});render()}
 async function addUrl(mine){const el=$(mine?"#myurl":"#wurl");const b=event.target;b.disabled=true;b.textContent="…";
   try{await api("watch_url",{method:"POST",body:{url:el.value.trim(),mine}});render()}catch(e){alert(e.message);b.disabled=false;b.textContent="Añadir"}}

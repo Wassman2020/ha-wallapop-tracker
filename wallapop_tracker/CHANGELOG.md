@@ -1,3 +1,8 @@
+## 0.6.0
+- Mis anuncios vendidos o desaparecidos salen de la lista principal y pasan a la sección "Vendidos" (precio, días en venta, total vendido).
+- Tus ventas confirmadas cuentan como dato en la búsqueda asignada (mediana de desaparecidos, precio alineado y precio objetivo).
+- Botón "Lo vendí" para confirmar como venta un anuncio tuyo que desapareció sin marcarse como vendido.
+
 ## 0.5.2
 - Botón "Buscar similares de todos" (y "Solo los que faltan") en Similares: recorre tus anuncios en segundo plano con barra de progreso.
 

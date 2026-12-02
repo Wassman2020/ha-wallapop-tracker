@@ -316,6 +316,8 @@ async def listing_action(req):
     body = await req.json() if req.can_read_body else {}
     if action in ("watched", "hidden"):
         D.set_flag(CONN, lid, action, body.get("value", True))
+    elif action == "sold":
+        D.mark_sold(CONN, lid, time.time())
     elif action == "assign":
         D.assign_search(CONN, lid, body.get("search_id"))
     else:

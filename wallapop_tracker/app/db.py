@@ -253,6 +253,16 @@ def upsert_listing(c, it, ts, mine=False):
     return evs, False
 
 
+def mark_sold(c, lid, ts):
+    row = c.execute("SELECT status, status_changed_at FROM listings WHERE id=?", (lid,)).fetchone()
+    if not row or row["status"] == "sold":
+        return
+    when = row["status_changed_at"] if row["status"] == "gone" else ts
+    c.execute("UPDATE listings SET status='sold', status_changed_at=? WHERE id=?", (when, lid))
+    _event(c, lid, "sold", row["status"], "sold", ts)
+    c.commit()
+
+
 def set_gone(c, lid, ts):
     row = c.execute("SELECT status FROM listings WHERE id=?", (lid,)).fetchone()
     if row and row["status"] not in ("gone", "sold"):
@@ -340,20 +350,28 @@ def active_listings(c, s):
 
 
 def disappeared_listings(c, s, days=30):
+    """Anuncios de la búsqueda que han desaparecido + mis ventas confirmadas
+    asociadas a esa búsqueda (un dato real de "a este precio se vende")."""
+    since = time.time() - days * DAY
+    sh = s.get("shipping") or "any"
     q = ("SELECT l.* FROM listings l JOIN listing_search ls ON ls.listing_id=l.id "
          "WHERE ls.search_id=? AND l.status IN ('sold','gone') AND l.status_changed_at>=?"
-         + SHIP_SQL + " ORDER BY l.status_changed_at DESC")
-    sh = s.get("shipping") or "any"
-    return [dict(r) for r in c.execute(q, (s["id"], time.time() - days * DAY, sh, sh))]
+         + SHIP_SQL + " AND l.mine=0")
+    rows = [dict(r) for r in c.execute(q, (s["id"], since, sh, sh))]
+    q2 = ("SELECT l.* FROM listings l WHERE l.mine=1 AND l.my_search_id=? AND l.status='sold' "
+          "AND l.status_changed_at>=?" + SHIP_SQL)
+    rows += [dict(r) for r in c.execute(q2, (s["id"], since, sh, sh))]
+    rows.sort(key=lambda r: r["status_changed_at"] or 0, reverse=True)
+    return rows
 
 
 def search_stats(c, s, days=30):
     act = [l for l in active_listings(c, s) if not l["hidden"]]
     gone = [l for l in disappeared_listings(c, s, days) if not l["hidden"]]
     prices_act = [l["price"] for l in act if l["price"] is not None and not l["mine"]]
-    prices_gone = [l["price"] for l in gone if l["price"] is not None and not l["mine"]]
+    prices_gone = [l["price"] for l in gone if l["price"] is not None]
     dom = [(l["status_changed_at"] - l["first_seen"]) / DAY for l in gone
-           if l["first_seen"] and l["status_changed_at"] and not l["mine"]]
+           if l["first_seen"] and l["status_changed_at"]]
     a, g = _summary(prices_act), _summary(prices_gone)
     if g["n"] >= 3:
         rec = {"low": g["p25"], "high": g["median"], "basis": "desaparecidos"}
@@ -472,7 +490,7 @@ def target_price(c, l, s, days=30, same=True):
     act = [x for x in active_listings(c, {**s, "shipping": "any"})
            if not x["hidden"] and not x["mine"] and x["price"] is not None and same(x)]
     gone = [x for x in disappeared_listings(c, {**s, "shipping": "any"}, days)
-            if not x["hidden"] and not x["mine"] and x["price"] is not None and same(x)]
+            if not x["hidden"] and x["id"] != l["id"] and x["price"] is not None and same(x)]
     a, g = _summary([x["price"] for x in act]), _summary([x["price"] for x in gone])
     dom = [(x["status_changed_at"] - x["first_seen"]) / DAY for x in gone
            if x["first_seen"] and x["status_changed_at"]]
